@@ -20,11 +20,13 @@ async function get(path, key) {
 }
 
 // Flatten one alliance's score breakdown to numbers only (that's what the charts use).
-function numbersOnly(o) {
+// Nested sections (2026's hubScore) become "hubScore.shift1Count" and so on.
+function numbersOnly(o, prefix = '') {
   const out = {};
   for (const [k, v] of Object.entries(o || {})) {
-    if (typeof v === 'number') out[k] = v;
-    else if (typeof v === 'boolean') out[k] = v ? 1 : 0;
+    if (typeof v === 'number') out[prefix + k] = v;
+    else if (typeof v === 'boolean') out[prefix + k] = v ? 1 : 0;
+    else if (v && typeof v === 'object' && !Array.isArray(v) && !prefix) Object.assign(out, numbersOnly(v, k + '.'));
   }
   return out;
 }
@@ -39,8 +41,10 @@ export async function fetchEventData(ev, key) {
   const out = { event: ev, fetched: Date.now(), oprs: {}, coprs: {}, rankings: {}, epa: {}, results: {} };
   if (oprs?.oprs) for (const [k, v] of Object.entries(oprs.oprs)) out.oprs[team(k)] = { opr: v, dpr: oprs.dprs?.[k], ccwm: oprs.ccwms?.[k] };
   if (coprs) for (const [comp, byTeam] of Object.entries(coprs)) out.coprs[comp] = Object.fromEntries(Object.entries(byTeam).map(([k, v]) => [team(k), v]));
+  // the ranking stats TBA names for this game (e.g. "Avg Match", "Avg Auto Fuel")
+  out.rankStats = (rankings?.sort_order_info || []).map(x => x.name).filter(Boolean);
   for (const r of rankings?.rankings || []) {
-    out.rankings[team(r.team_key)] = { rank: r.rank, rp: r.sort_orders?.[0], w: r.record?.wins, l: r.record?.losses, t: r.record?.ties, played: r.matches_played };
+    out.rankings[team(r.team_key)] = { rank: r.rank, rp: r.sort_orders?.[0], w: r.record?.wins, l: r.record?.losses, t: r.record?.ties, played: r.matches_played, stats: (r.sort_orders || []).slice(0, out.rankStats.length) };
   }
   const schedule = { event: ev, fetched: Date.now(), matches: {} };
   for (const m of matches) {
@@ -56,7 +60,11 @@ export async function fetchEventData(ev, key) {
   // Statbotics EPA is optional: skip quietly if it can't be reached.
   try {
     const r = await fetch(`https://api.statbotics.io/v3/team_events?event=${encodeURIComponent(ev)}&limit=1000`, { cache: 'no-cache' });
-    if (r.ok) for (const t of await r.json()) out.epa[t.team] = { total: t.epa?.total_points?.mean ?? t.epa?.breakdown?.total_points, unitless: t.epa?.unitless };
+    if (r.ok) for (const t of await r.json()) {
+      const tp = t.epa?.total_points;
+      const parts = Object.fromEntries(Object.entries(t.epa?.breakdown || {}).filter(([k, v]) => typeof v === 'number' && k !== 'total_points' && !/^rp_\d|tiebreaker/.test(k)));
+      out.epa[t.team] = { total: typeof tp === 'number' ? tp : tp?.mean ?? t.epa?.breakdown?.total_points, unitless: t.epa?.unitless, parts };
+    }
   } catch { /* optional */ }
   return out;
 }
@@ -80,5 +88,8 @@ export function mergeReceived(mine, theirs) {
 
 // Friendlier names for TBA's component keys ("Hub Auto Fuel Count" stays as is; camelCase gets spaced).
 export function componentLabel(k) {
-  return k.includes(' ') ? k : k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+  if (k.includes(' ')) return k;
+  const [a, b] = k.includes('.') ? k.split('.') : [null, k];
+  const nice = x => x.replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/(\d)([A-Z])/g, '$1 $2').toLowerCase().replace(/^./, c => c.toUpperCase());
+  return a ? `${nice(a.replace(/Score$/, ''))}: ${nice(b).toLowerCase()}` : nice(b);
 }

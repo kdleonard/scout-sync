@@ -22,6 +22,66 @@ const save = () => { try { localStorage.setItem('scout-sync-views', JSON.stringi
 
 export const currentSub = () => V.sub;
 
+/* ============ customize: what each page shows ============ */
+// hidden.m: metric ids hidden everywhere; hidden.b[sub]: section ids hidden on that page; hidden.cols: Entries columns
+let hidden = { m: [], b: {}, cols: [] };
+try { hidden = { m: [], b: {}, cols: [], ...JSON.parse(localStorage.getItem('scout-sync-hide') || '{}') }; } catch { /* optional */ }
+const saveHidden = () => { try { localStorage.setItem('scout-sync-hide', JSON.stringify(hidden)); } catch { /* optional */ } };
+export const hiddenColumns = () => new Set(hidden.cols);
+const isHidden = id => hidden.m.includes(id);
+const showBlock = (sub, id) => !(hidden.b[sub] || []).includes(id);
+const BLOCKS = {
+  teams: [['rank', 'Rank teams'], ['table', 'All teams table']],
+  team: [['summary', 'Summary numbers'], ['matches', 'Matches table'], ['timelines', 'Match timelines'], ['permatch', 'Per-match charts'], ['field', 'Against the field'], ['outcomes', 'Outcomes'], ['rates', 'How often'], ['coprs', 'Component OPRs and EPA breakdown'], ['tags', 'Tags']],
+  match: [['alliances', 'Alliance cards'], ['preds', 'Prediction'], ['scouted', 'Scouted in this match'], ['breakdown', 'Official score breakdown']],
+  compare: [['tiles', 'Summary cards'], ['permatch', 'Per-match charts'], ['field', 'Against the field'], ['outcomes', 'Outcomes'], ['rates', 'How often'], ['coprs', 'Component OPRs and EPA breakdown'], ['tags', 'Tags'], ['when', 'When they act']],
+  charts: [['scatter', 'Scatter'], ['spread', 'Consistency'], ['heat', 'Heatmap'], ['dist', 'Distribution'], ['scores', 'Event scores'], ['quality', 'Scouting check']],
+  picklist: [['values', 'Metric value under each team']],
+};
+let onCustomized = () => {};
+export function openCustomize(sub, cols, after) {
+  onCustomized = after;
+  const d = $('cust-dialog'), body = $('cust-body');
+  const box = (kind, id, label, on) => `<label class="check"><input type="checkbox" data-cust="${kind}" data-id="${esc(id)}" ${on ? 'checked' : ''}> ${esc(label)}</label>`;
+  const group = (title, items, kind) => items.length ? `<fieldset class="cust-group"><legend>${esc(title)}</legend><div class="cust-actions"><button type="button" class="ghost sm" data-custall="${kind}" data-on="1">All</button><button type="button" class="ghost sm" data-custall="${kind}" data-on="0">None</button></div>${items.join('')}</fieldset>` : '';
+  let html = '';
+  if (sub === 'entries') {
+    html = `<p class="note">Choose which columns the Entries table shows. Exports still include every column.</p>` + group('Columns', cols.map(c => box('col', c.code, c.label, !hidden.cols.includes(c.code))), 'col');
+  } else {
+    html += BLOCKS[sub] ? group(sub === 'charts' ? 'Chart types' : 'Sections on this page', BLOCKS[sub].map(([id, l]) => box('block', id, l, showBlock(sub, id))), 'block') : '';
+    if (sub !== 'picklist' && ALL_MET.length) {
+      html += `<p class="note">Metrics you untick disappear from every Data page (tables, charts, comparisons and menus).</p>`;
+      const groups = [...new Set(ALL_MET.map(m => m.group))];
+      html += groups.map(g => group(g, ALL_MET.filter(m => m.group === g).map(m => box('metric', m.id, m.label, !isHidden(m.id))), 'metric:' + g)).join('');
+    }
+  }
+  body.innerHTML = html || '<p class="note">Nothing to customize on this page.</p>';
+  body.dataset.sub = sub;
+  d.showModal();
+}
+function applyCustom(input) {
+  const sub = $('cust-body').dataset.sub, id = input.dataset.id, on = input.checked;
+  const toggle = (list, x) => (on ? list.filter(y => y !== x) : [...new Set([...list, x])]);
+  if (input.dataset.cust === 'col') hidden.cols = toggle(hidden.cols, id);
+  else if (input.dataset.cust === 'block') hidden.b[sub] = toggle(hidden.b[sub] || [], id);
+  else hidden.m = toggle(hidden.m, id);
+}
+export function initCustomize() {
+  $('cust-body').addEventListener('change', e => { if (e.target.dataset.cust) { applyCustom(e.target); saveHidden(); refreshAfterCustom(); } });
+  $('cust-body').addEventListener('click', e => {
+    const b = e.target.closest('[data-custall]'); if (!b) return;
+    for (const i of b.closest('fieldset').querySelectorAll('input[data-cust]')) { i.checked = b.dataset.on === '1'; applyCustom(i); }
+    saveHidden(); refreshAfterCustom();
+  });
+  $('cust-reset').onclick = () => {
+    const sub = $('cust-body').dataset.sub;
+    if (sub === 'entries') hidden.cols = []; else { hidden.b[sub] = []; hidden.m = []; }
+    saveHidden(); refreshAfterCustom();
+    for (const i of $('cust-body').querySelectorAll('input[data-cust]')) i.checked = true;
+  };
+}
+function refreshAfterCustom() { if (C) { buildMetrics(); render(); } onCustomized(); }
+
 /* ============ setup ============ */
 export function initViews(hooks) {
   H = hooks;
@@ -64,6 +124,7 @@ export function setData(ctx) {
 }
 
 /* ============ metrics registry ============ */
+let ALL_MET = [];
 function buildMetrics() {
   const M = ST.metrics, t = C.tba || {};
   MET = [
@@ -74,20 +135,29 @@ function buildMetrics() {
     { id: 'tba:opr', label: 'OPR', group: 'TBA', tba: true, get: x => t.oprs[x]?.opr },
     { id: 'tba:dpr', label: 'DPR', group: 'TBA', tba: true, low: true, get: x => t.oprs[x]?.dpr },
     { id: 'tba:ccwm', label: 'CCWM', group: 'TBA', tba: true, get: x => t.oprs[x]?.ccwm });
-  if (Object.keys(t.rankings || {}).length) MET.push(
-    { id: 'tba:rank', label: 'Rank', group: 'TBA', tba: true, low: true, int: true, get: x => t.rankings[x]?.rank },
-    { id: 'tba:rp', label: 'Ranking score', group: 'TBA', tba: true, get: x => t.rankings[x]?.rp });
+  if (Object.keys(t.rankings || {}).length) {
+    MET.push({ id: 'tba:rank', label: 'Rank', group: 'TBA', tba: true, low: true, int: true, get: x => t.rankings[x]?.rank });
+    const names = t.rankStats?.length ? t.rankStats : ['Ranking score'];
+    names.forEach((n, i) => MET.push({ id: 'tba:rs' + i, label: i === 0 ? n || 'Ranking score' : n, group: 'TBA', tba: true, get: x => t.rankings[x]?.stats?.[i] ?? (i === 0 ? t.rankings[x]?.rp : undefined) }));
+  }
   if (Object.keys(t.epa || {}).length) MET.push(
     { id: 'epa:total', label: 'EPA', group: 'Statbotics', tba: true, get: x => t.epa[x]?.total },
     { id: 'epa:unitless', label: 'Unitless EPA', group: 'Statbotics', tba: true, get: x => t.epa[x]?.unitless });
+  const epaParts = [...new Set(Object.values(t.epa || {}).flatMap(e => Object.keys(e.parts || {})))];
+  for (const k of epaParts) MET.push({ id: 'epa:' + k, label: `EPA ${componentLabel(k).toLowerCase()}`, group: 'Statbotics EPA breakdown', copr: true, get: x => t.epa[x]?.parts?.[k] });
   for (const comp of Object.keys(t.coprs || {})) MET.push({ id: 'copr:' + comp, label: componentLabel(comp), group: 'Component OPRs (TBA)', copr: true, get: x => t.coprs[comp][x] });
   for (const m of MET) { const g = m.get; m.get = x => { const v = g(Number(x)) ?? g(String(x)); return Number.isFinite(v) ? v : NaN; }; }
+  // outcomes (choice fields) and tags can be hidden too
+  const extra = [...M.select.map(c => ({ id: 's:' + c.code, label: c.short, group: 'Scouting (outcomes)', get: () => NaN, nonNumeric: true })),
+    ...M.multi.map(c => ({ id: 't:' + c.code, label: c.short, group: 'Scouting (tags)', get: () => NaN, nonNumeric: true }))];
+  ALL_MET = [...MET, ...extra];
+  MET = MET.filter(m => !isHidden(m.id));
 }
 const metric = id => MET.find(m => m.id === id);
 const mfmt = (m, v) => (m?.fmt ? m.fmt(v) : fmt(v));
 // Headline numbers: counters/numbers that were actually used (non-zero in at least 10% of team-matches).
 const used = code => { const vs = ST.teams.flatMap(t => t.perMatch.map(m => m.v[code])).filter(Number.isFinite); return vs.length && vs.filter(v => v !== 0).length / vs.length >= 0.1; };
-const headlines = () => ST.metrics.numeric.filter(c => HEADLINE.has(c.kind) && used(c.code));
+const headlines = () => ST.metrics.numeric.filter(c => HEADLINE.has(c.kind) && used(c.code) && !isHidden('n:' + c.code));
 // Things that can be added up across an alliance (counts, not times or ratings).
 const summable = () => headlines().filter(c => c.kind === 'counter' || c.kind === 'multi-counter');
 function metricOptions(sel, filter = () => true) {
@@ -172,7 +242,7 @@ function renderTeams() {
   if (m.spread) rows = rows.filter(r => (r.s?.n ?? 0) >= V.minN);
   rows.sort((a, b) => (m.low ? a.v - b.v : b.v - a.v));
   const shown = V.showAllRank ? rows : rows.slice(0, 24);
-  el.innerHTML = `<div class="card">
+  el.innerHTML = `<div class="card" ${showBlock('teams', 'rank') ? '' : 'hidden'}>
       <div class="row" style="justify-content:space-between"><h2>Rank teams</h2>
         <div class="row"><select id="rank-metric" aria-label="Rank by">${metricOptions(V.rank)}</select>
         ${m.spread ? `<select id="rank-min" aria-label="Minimum matches">${[1, 2, 3, 5].map(n => `<option value="${n}" ${n === V.minN ? 'selected' : ''}>${n === 1 ? 'Any number of matches' : `${n}+ matches`}</option>`).join('')}</select>` : ''}</div></div>
@@ -180,7 +250,7 @@ function renderTeams() {
       <div class="row" style="justify-content:space-between"><p class="note">${m.spread ? 'Bar: average per match. Thin line: the middle half of that team’s matches. ' : ''}${m.low ? 'Lower is better. ' : ''}Tap a team for its page.${hidden ? ` ${hidden} team${hidden === 1 ? '' : 's'} with fewer than ${V.minN} matches hidden.` : ''}</p>
       ${rows.length > 24 ? `<button class="ghost" data-morerank>${V.showAllRank ? 'Show top 24' : `Show all ${rows.length}`}</button>` : ''}</div>
     </div>
-    <div class="card"><div class="row" style="justify-content:space-between"><h2>All teams</h2><button class="ghost" data-copyteams>Copy table</button></div>
+    <div class="card" ${showBlock('teams', 'table') ? '' : 'hidden'}><div class="row" style="justify-content:space-between"><h2>All teams</h2><button class="ghost" data-copyteams>Copy table</button></div>
       <div class="row">${[['scout', 'Scouting averages'], ['rate', 'How often'], ['tba', 'TBA & EPA'], ['copr', 'Component OPRs']].map(([k, l]) => `<label class="check"><input type="checkbox" id="tcol-${k}" ${V.tcols[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div>
       <div class="table-wrap"><table id="teams-table"></table></div></div>`;
   const max = m.low ? Math.max(...rows.map(r => r.v)) : undefined;
@@ -238,20 +308,23 @@ function renderTeam() {
     <button class="ghost" data-teamnav="1" aria-label="Next team">›</button>${C.ourTeam ? `<button class="ghost" data-ourteam>Our team (${esc(C.ourTeam)})</button>` : ''}
     <button class="ghost" data-addcompare="${esc(t)}">Compare</button></div><datalist id="all-teams">${ts.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const facts = [
-    rk ? ['Rank', `#${rk.rank}`, `${rk.w}-${rk.l}-${rk.t}`] : null,
+    rk && metric('tba:rank') ? ['Rank', `#${rk.rank}`, `${rk.w}-${rk.l}-${rk.t}`] : null,
     metric('tba:opr') ? ['OPR', fmt(metric('tba:opr').get(t)), pctText(metric('tba:opr'), t)] : null,
     metric('epa:total') ? ['EPA', fmt(metric('epa:total').get(t)), pctText(metric('epa:total'), t)] : null,
     ['Scouted', s ? `${s.matches}` : '0', s ? `${s.entries} entries` : 'no entries yet'],
     ...hl.slice(0, 4).map(c => [c.short, fmt(s?.num[c.code].mean), pctText(metric('n:' + c.code), t)]),
   ].filter(Boolean);
   const ms = teamMatches(t);
-  el.innerHTML = picker + `<div class="team-head"><div class="team-num">${esc(t)}</div><div class="facts">${facts.map(([l, v, sub]) => `<div class="fact"><span>${esc(l)}</span><b>${esc(v)}</b><small>${esc(sub || '')}</small></div>`).join('')}</div></div>
-    ${matchTable(t, ms)}
-    <div class="card"><h2>Match timelines</h2><p class="note">Every action this team was scouted doing, by second of the match, one row per match.</p><div id="team-timelines"></div></div>
-    <div class="card"><h2>Per match</h2><p class="note">Dashed line: the event average.</p><div class="multiples" id="team-lines"></div></div>
-    <div class="card">${s ? compareBlocks([t], { noTiles: true, noLines: true, noTimeline: true }) : '<p class="note">No scouting entries for this team yet.</p>'}</div>`;
-  renderTimelines($('team-timelines'), t, ms);
+  const sb = id => showBlock('team', id);
+  const rest = s ? compareBlocks([t], { noTiles: true, noLines: true, noTimeline: true, page: 'team' }) : '<p class="note">No scouting entries for this team yet.</p>';
+  el.innerHTML = picker + `<div class="team-head"><div class="team-num">${esc(t)}</div>${sb('summary') ? `<div class="facts">${facts.map(([l, v, sub]) => `<div class="fact"><span>${esc(l)}</span><b>${esc(v)}</b><small>${esc(sub || '')}</small></div>`).join('')}</div>` : ''}</div>
+    ${sb('matches') ? matchTable(t, ms) : ''}
+    ${sb('timelines') ? `<div class="card"><h2>Match timelines</h2><p class="note">Every action this team was scouted doing, by second of the match, one row per match.</p><div id="team-timelines"></div></div>` : ''}
+    ${sb('permatch') ? `<div class="card"><h2>Per match</h2><p class="note">Dashed line: the event average.</p><div class="multiples" id="team-lines"></div></div>` : ''}
+    ${rest.trim() ? `<div class="card">${rest}</div>` : ''}`;
+  if (sb('timelines')) renderTimelines($('team-timelines'), t, ms);
   const lineBox = $('team-lines');
+  if (!lineBox) return;
   lineBox.innerHTML = hl.slice(0, 4).map(c => `<figure class="mini"><figcaption>${esc(c.short)}</figcaption><div class="mini-plot" data-code="${esc(c.code)}"></div></figure>`).join('') || '<p class="note">No numbers to plot.</p>';
   for (const p of lineBox.querySelectorAll('.mini-plot')) {
     const code = p.dataset.code, avg = ST.teams.map(x => x.num[code].mean).filter(Number.isFinite);
@@ -262,8 +335,8 @@ function renderTeam() {
 }
 const pctText = (m, t) => { const p = m ? percentile(m, t) : NaN; return Number.isFinite(p) ? `better than ${Math.round(p * 100)}%` : ''; };
 function matchTable(team, ms) {
-  const hl = headlines().slice(0, 3), sel = ST.metrics.select.slice(0, 3), flags = ST.metrics.boolean;
-  const tagCol = ST.metrics.multi[0];
+  const hl = headlines().slice(0, 3), sel = ST.metrics.select.filter(c => !isHidden('s:' + c.code)).slice(0, 3), flags = ST.metrics.boolean.filter(c => !isHidden('b:' + c.code));
+  const tagCol = ST.metrics.multi.find(c => !isHidden('t:' + c.code));
   if (!ms.length) return `<div class="card"><h2>Matches</h2><p class="note">No scheduled or scouted matches.</p></div>`;
   const rows = ms.map(m => {
     const al = alliances(m.n), mine = al.red.includes(team) ? 'red' : al.blue.includes(team) ? 'blue' : (m.st || '').startsWith('B') ? 'blue' : 'red';
@@ -358,19 +431,20 @@ function renderMatch() {
     ${al[side].map((t, i) => { const s = BY.get(t), rk = C.tba?.rankings?.[t];
       return `<button class="al-team ${String(C.ourTeam) === t ? 'ours' : ''}" data-team="${esc(t)}"><span class="al-num">${esc(t || '?')}</span><span class="al-st">${side === 'red' ? 'R' : 'B'}${i + 1}${rk ? ` · #${rk.rank}` : ''}</span>
       <span class="al-stats">${headlines().slice(0, 3).map(c => `<span>${esc(c.short)} <b>${fmt(s?.num[c.code].mean)}</b></span>`).join('')}${metric('tba:opr') ? `<span>OPR <b>${fmt(metric('tba:opr').get(t))}</b></span>` : ''}${metric('epa:total') ? `<span>EPA <b>${fmt(metric('epa:total').get(t))}</b></span>` : ''}<span>${s ? `${s.matches} scouted` : 'not scouted'}</span></span>
-      ${s ? `<span class="al-flags">${ST.metrics.boolean.map(c => s.bool[c.code].rate >= 0.2 ? `${esc(c.short)} ${pct(s.bool[c.code].rate)}` : '').filter(Boolean).join(' · ')}</span>` : ''}</button>`; }).join('')}</div>`;
+      ${s ? `<span class="al-flags">${ST.metrics.boolean.filter(c => !isHidden('b:' + c.code)).map(c => s.bool[c.code].rate >= 0.2 ? `${esc(c.short)} ${pct(s.bool[c.code].rate)}` : '').filter(Boolean).join(' · ')}</span>` : ''}</button>`; }).join('')}</div>`;
   const predRows = preds.map(p => { const r = sum('red', p), b = sum('blue', p), mx = Math.max(r, b, 1);
     return `<div class="pred"><div class="cmp-label">${esc(p.label)}</div>
       <div class="pred-row"><span class="cmp-team">Red</span><span class="cmp-track"><span class="cmp-bar" style="width:${(r / mx) * 100}%;background:#e5484d"></span></span><span class="cmp-val">${fmt(r)}</span></div>
       <div class="pred-row"><span class="cmp-team">Blue</span><span class="cmp-track"><span class="cmp-bar" style="width:${(b / mx) * 100}%;background:#3e8bff"></span></span><span class="cmp-val">${fmt(b)}</span></div></div>`; }).join('');
   const bd = res?.rb && Object.keys(res.rb).length ? `<div class="card"><h2>Official score breakdown</h2><div class="table-wrap"><table><thead><tr><th>Component</th><th class="num">Red</th><th class="num">Blue</th></tr></thead><tbody>${Object.keys(res.rb).filter(k => res.rb[k] !== 0 || res.bb[k] !== 0).map(k => `<tr><td>${esc(componentLabel(k))}</td><td class="num">${fmt(res.rb[k])}</td><td class="num">${fmt(res.bb[k])}</td></tr>`).join('')}</tbody></table></div></div>` : '';
   const scouted = [...al.red, ...al.blue].map(t => ({ t, pm: BY.get(t)?.perMatch.find(m => String(m.match) === String(n)) }));
-  const hl = headlines(), sel = ST.metrics.select;
+  const hl = headlines(), sel = ST.metrics.select.filter(c => !isHidden('s:' + c.code));
   const scoutedTable = scouted.some(x => x.pm) ? `<div class="card"><h2>Scouted in this match</h2><div class="table-wrap"><table><thead><tr><th>Team</th>${hl.map(c => `<th class="num">${esc(c.short)}</th>`).join('')}${sel.map(c => `<th>${esc(c.short)}</th>`).join('')}<th class="num">Scouts</th></tr></thead><tbody>${scouted.map(({ t, pm }) => `<tr data-team="${esc(t)}"><td><i class="al ${al.red.includes(t) ? 'red' : 'blue'}"></i>${esc(t)}</td>${pm ? hl.map(c => `<td class="num">${fmt(pm.v[c.code])}</td>`).join('') + sel.map(c => `<td>${esc(c.choices?.[pm.v[c.code]] ?? pm.v[c.code] ?? '')}</td>`).join('') + `<td class="num">${pm.scouts}</td>` : `<td colspan="${hl.length + sel.length + 1}" class="note">not scouted</td>`}</tr>`).join('')}</tbody></table></div></div>` : '';
+  const sb = id => showBlock('match', id);
   el.innerHTML = picker + `<div class="match-head"><div class="team-num">Qual ${esc(n)}</div><p class="note">${res ? `Final: red ${res.rs}, blue ${res.bs}. ${res.rs === res.bs ? 'Tie.' : res.rs > res.bs ? 'Red won.' : 'Blue won.'}` : 'Not played yet, or no TBA result on this device.'}</p></div>
-    <div class="alliances">${allianceCard('red')}${allianceCard('blue')}</div>
-    <div class="card"><h2>${res ? 'Prediction versus result' : 'Prediction'}</h2><p class="note">Sums of each alliance's three robots. Scouted numbers are per-match averages.</p><div class="preds">${predRows || '<p class="note">Not enough data to predict.</p>'}</div></div>
-    ${scoutedTable}${bd}`;
+    ${sb('alliances') ? `<div class="alliances">${allianceCard('red')}${allianceCard('blue')}</div>` : ''}
+    ${sb('preds') ? `<div class="card"><h2>${res ? 'Prediction versus result' : 'Prediction'}</h2><p class="note">Sums of each alliance's three robots. Scouted numbers are per-match averages.</p><div class="preds">${predRows || '<p class="note">Not enough data to predict.</p>'}</div></div>` : ''}
+    ${sb('scouted') ? scoutedTable : ''}${sb('breakdown') ? bd : ''}`;
 }
 
 /* ============ Compare ============ */
@@ -385,28 +459,30 @@ function renderCompare() {
   if (V.compare.length) drawCompareLines(V.compare);
 }
 function compareBlocks(T, o = {}) {
-  const M = ST.metrics, ts = T.map(t => BY.get(t)).filter(Boolean);
+  const page = o.page || 'compare', sb = id => showBlock(page, id);
+  const M = { ...ST.metrics, select: ST.metrics.select.filter(c => !isHidden('s:' + c.code)), multi: ST.metrics.multi.filter(c => !isHidden('t:' + c.code)) };
+  const ts = T.map(t => BY.get(t)).filter(Boolean);
   const color = t => (T.length === 1 ? 'var(--s1)' : teamColor(t, T));
   const field = m => { const vs = allTeams().map(m.get).filter(Number.isFinite).sort((a, b) => a - b); return { max: vs.length ? (m.low ? vs[vs.length - 1] : vs[vs.length - 1]) : 1, median: vs.length ? vs[Math.floor(vs.length / 2)] : NaN }; };
-  const tiles = o.noTiles ? '' : `<div class="tiles">${T.map(t => { const s = BY.get(t), rk = C.tba?.rankings?.[t];
+  const tiles = o.noTiles || !sb('tiles') ? '' : `<div class="tiles">${T.map(t => { const s = BY.get(t), rk = C.tba?.rankings?.[t];
     return `<button class="tile" data-team="${esc(t)}" style="border-top-color:${color(t)}"><div class="tile-team">${esc(t)}</div><div class="note">${s ? `${s.matches} matches scouted` : 'not scouted'}${rk ? ` · rank ${rk.rank}` : ''}</div>
       <dl>${[...headlines().slice(0, 4).map(c => metric('n:' + c.code)), metric('tba:opr'), metric('epa:total')].filter(Boolean).map(m => `<dt>${esc(m.label)}</dt><dd>${mfmt(m, m.get(t))}</dd>`).join('')}</dl></button>`; }).join('')}</div>`;
-  const perMatch = o.noLines ? '' : `<h3>Per match</h3><div class="multiples" id="cmp-lines"></div><div class="legend">${T.map(t => `<span><i class="key line" style="background:${color(t)}"></i>${esc(t)}</span>`).join('')}</div>`;
+  const perMatch = o.noLines || !sb('permatch') ? '' : `<h3>Per match</h3><div class="multiples" id="cmp-lines"></div><div class="legend">${T.map(t => `<span><i class="key line" style="background:${color(t)}"></i>${esc(t)}</span>`).join('')}</div>`;
   const barsFor = (title, list, note) => list.length ? `<h3>${title}</h3>${note ? `<p class="note">${note}</p>` : ''}<div class="cmp">${list.map(m => { const f = field(m);
     return `<div class="cmp-metric"><div class="cmp-label">${esc(m.label)}</div>${T.map(t => { const v = m.get(t), w = Number.isFinite(v) ? Math.max(0, Math.min(100, m.rate ? v * 100 : (v / (f.max || 1)) * 100)) : 0;
       return `<div class="cmp-row" tabindex="0" data-tip="${tip([mfmt(m, v), `Team ${t} · ${m.label}`, Number.isFinite(f.median) ? `Median team ${mfmt(m, f.median)}` : ''])}"><span class="cmp-team">${esc(t)}</span><span class="cmp-track"><span class="cmp-bar" style="width:${w}%;background:${color(t)}"></span>${Number.isFinite(f.median) ? `<span class="cmp-med" style="left:${m.rate ? f.median * 100 : (f.median / (f.max || 1)) * 100}%"></span>` : ''}</span><span class="cmp-val">${mfmt(m, v)}</span></div>`; }).join('')}</div>`; }).join('')}</div>` : '';
-  const outcomes = M.select.length && ts.length ? `<h3>Outcomes</h3><div class="outcomes">${M.select.map(c => {
+  const outcomes = sb('outcomes') && M.select.length && ts.length ? `<h3>Outcomes</h3><div class="outcomes">${M.select.map(c => {
     const seen = [...new Set([...Object.keys(c.choices || {}), ...ts.flatMap(s => Object.keys(s.select[c.code]))])].filter(k => ts.some(s => s.select[c.code][k]));
     const name = k => c.choices?.[k] ?? k;
     return `<div class="outcome"><div class="cmp-label">${esc(c.short)}</div>${ts.map(s => { const total = Object.values(s.select[c.code]).reduce((a, b) => a + b, 0) || 1;
       return `<div class="seg-row"><span class="cmp-team">${esc(s.team)}</span><span class="seg">${seen.map((k, i) => { const nn = s.select[c.code][k] || 0; return nn ? `<span class="seg-part" style="flex:${nn};background:var(--c${(i % 8) + 1})" data-tip="${tip([`${nn} of ${total} matches`, `Team ${s.team} · ${name(k)}`])}"></span>` : ''; }).join('')}</span></div>`; }).join('')}
       <div class="legend">${seen.map((k, i) => `<span><i class="key" style="background:var(--c${(i % 8) + 1})"></i>${esc(name(k))}</span>`).join('')}</div></div>`; }).join('')}</div>` : '';
-  const tags = M.multi.length && ts.length ? `<h3>Tags</h3><div class="tagcols">${ts.map(s => `<div><div class="cmp-team" style="margin-bottom:6px"><i class="key" style="background:${color(s.team)}"></i>${esc(s.team)}</div>${M.multi.map(c => { const list = Object.entries(s.multi[c.code]).sort((a, b) => b[1] - a[1]); return list.length ? list.map(([k, nn]) => `<span class="tag">${esc(c.choices?.[k] ?? k)} <b>${nn}/${s.matches}</b></span>`).join('') : '<span class="note">No tags</span>'; }).join('')}</div>`).join('')}</div>` : '';
-  const when = o.noTimeline ? '' : whenTheyAct(ts, color);
+  const tags = sb('tags') && M.multi.length && ts.length ? `<h3>Tags</h3><div class="tagcols">${ts.map(s => `<div><div class="cmp-team" style="margin-bottom:6px"><i class="key" style="background:${color(s.team)}"></i>${esc(s.team)}</div>${M.multi.map(c => { const list = Object.entries(s.multi[c.code]).sort((a, b) => b[1] - a[1]); return list.length ? list.map(([k, nn]) => `<span class="tag">${esc(c.choices?.[k] ?? k)} <b>${nn}/${s.matches}</b></span>`).join('') : '<span class="note">No tags</span>'; }).join('')}</div>`).join('')}</div>` : '';
+  const when = o.noTimeline || !sb('when') ? '' : whenTheyAct(ts, color);
   return tiles + perMatch
-    + barsFor('Against the field', MET.filter(m => m.col || m.tba), 'Bars are scaled to the best team at the event; the tick marks the median team.')
-    + outcomes + barsFor('How often', MET.filter(m => m.rate), 'Share of matches. The tick marks the median team.')
-    + (MET.some(m => m.copr) ? barsFor('Component OPRs', MET.filter(m => m.copr)) : '') + tags + when;
+    + (sb('field') ? barsFor('Against the field', MET.filter(m => m.col || (m.tba && !m.copr)), 'Bars are scaled to the best team at the event; the tick marks the median team.') : '')
+    + outcomes + (sb('rates') ? barsFor('How often', MET.filter(m => m.rate), 'Share of matches. The tick marks the median team.') : '')
+    + (sb('coprs') && MET.some(m => m.copr) ? barsFor('Component OPRs and EPA breakdown', MET.filter(m => m.copr)) : '') + tags + when;
 }
 function drawCompareLines(T) {
   const box = $('cmp-lines'); if (!box) return;
@@ -457,7 +533,7 @@ function renderPicklist() {
   const m = metric(V.pool), p = pl();
   const placed = new Set(TIERS.flatMap(([k]) => p.tiers[k]));
   const pool = allTeams().filter(t => !placed.has(t)).sort((a, b) => { const x = m?.get(a), y = m?.get(b); const nx = Number.isFinite(x) ? x : (m?.low ? Infinity : -Infinity), ny = Number.isFinite(y) ? y : (m?.low ? Infinity : -Infinity); return m?.low ? nx - ny : ny - nx; });
-  const chip = t => (!V.showPicked && p.picked.includes(t)) ? '' : `<button class="pchip ${p.picked.includes(t) ? 'picked' : ''} ${V.sel === t ? 'sel' : ''} ${String(C.ourTeam) === t ? 'ours' : ''}" draggable="true" data-chip="${esc(t)}" data-tip="${tip([`Team ${t}`, m ? `${m.label}: ${mfmt(m, m.get(t))}` : '', p.picked.includes(t) ? 'Already picked' : ''])}">${esc(t)}<small>${m ? mfmt(m, m.get(t)) : ''}</small></button>`;
+  const chip = t => (!V.showPicked && p.picked.includes(t)) ? '' : `<button class="pchip ${p.picked.includes(t) ? 'picked' : ''} ${V.sel === t ? 'sel' : ''} ${String(C.ourTeam) === t ? 'ours' : ''}" draggable="true" data-chip="${esc(t)}" data-tip="${tip([`Team ${t}`, m ? `${m.label}: ${mfmt(m, m.get(t))}` : '', p.picked.includes(t) ? 'Already picked' : ''])}">${esc(t)}${m && showBlock('picklist', 'values') ? `<small>${mfmt(m, m.get(t))}</small>` : ''}</button>`;
   const total = TIERS.slice(0, 5).reduce((a, [k]) => a + p.tiers[k].length, 0);
   $('sub-picklist').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2>Picklist</h2>
       <div class="row"><label>Sort the pool by <select id="pool-sort">${metricOptions(V.pool)}</select></label><label class="check"><input type="checkbox" id="show-picked" ${V.showPicked ? 'checked' : ''}> Show picked teams</label><button class="ghost danger" data-pickreset>Clear</button></div></div>
@@ -480,8 +556,10 @@ function presets() {
   return out;
 }
 function renderCharts() {
-  const kinds = [['scatter', 'Scatter'], ['spread', 'Consistency'], ['heat', 'Heatmap'], ['dist', 'Distribution'], ['scores', 'Event scores'], ['quality', 'Scouting check']];
+  const kinds = BLOCKS.charts.filter(([k]) => showBlock('charts', k));
   const el = $('sub-charts');
+  if (!kinds.length) { el.innerHTML = '<div class="card"><p class="note">All chart types are hidden. Use Customize to bring some back.</p></div>'; return; }
+  if (!kinds.some(([k]) => k === V.chart)) V.chart = kinds[0][0];
   el.innerHTML = `<div class="seg-tabs" role="tablist">${kinds.map(([k, l]) => `<button role="tab" data-chart="${k}" aria-selected="${V.chart === k}">${l}</button>`).join('')}</div><div class="card" id="chart-card"></div>`;
   const card = $('chart-card');
   const scoutNums = m => Boolean(m.col);

@@ -9,7 +9,7 @@ import * as db from './db.js';
 import { sampleTSV } from './sample.js';
 import builtInConfig from './config/2026-6329.json';
 import { initScout, loadScout } from './scout.js';
-import { initViews, setData as setViewData, go as goSub, currentSub } from './views.js';
+import { initViews, setData as setViewData, go as goSub, currentSub, openCustomize, initCustomize, hiddenColumns } from './views.js';
 import { fetchEventData, forTransfer, mergeReceived } from './tba.js';
 import { initConfigEditor, openConfigEditor, copyColumnNames } from './config-editor.js';
 
@@ -219,7 +219,8 @@ function renderTable() {
   const k = S.keys;
   const lead = [k.match, k.team, k.station, k.scouter].filter(Boolean);
   const rest = S.cols.map(c => c.code).filter(c => !lead.includes(c));
-  const order = [...lead, ...rest];
+  const hide = hiddenColumns();
+  const order = [...lead, ...rest].filter(c => !hide.has(c));
   const isNum = c => S.cols.find(x => x.code === c)?.type === 'number';
   const sc = S.sort?.code ?? k.match, sd = S.sort?.dir ?? 1;
   $('table').tHead.innerHTML = `<tr>${order.map(c => `<th class="${isNum(c) ? 'num' : ''}"><button class="sort" data-esort="${esc(c)}">${esc(colLabel(c))}${c === sc ? (sd > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}</tr>`;
@@ -731,6 +732,8 @@ initViews({
   onSub: sub => { if (sub === 'entries') renderTable(); else pushViews(); },
   savePicklist: async p => { S.picklists[pickKey()] = p; await db.setMeta('picklists', S.picklists); pushViews(); },
 });
+initCustomize();
+$('customize').onclick = () => openCustomize(currentSub(), S.cols, () => { renderTable(); });
 const pickKey = () => (S.eventFilter && S.eventFilter !== ALL ? S.eventFilter : S.event || '');
 function pushViews() {
   if (currentTab !== 'data' || currentSub() === 'entries') return;
