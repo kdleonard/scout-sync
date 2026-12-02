@@ -1,0 +1,22 @@
+{
+  "name": "scout-sync",
+  "version": "1.0.0",
+  "description": "Offline FRC scouting data transfer test: fountain-coded animated QR codes",
+  "type": "module",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/fountain.test.mjs"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "esbuild": "^0.24.0",
+    "qrcode-generator": "^1.4.4",
+    "zxing-wasm": "^2.2.4"
+  },
+  "devDependencies": {
+    "pngjs": "^7.0.0"
+  }
+}
