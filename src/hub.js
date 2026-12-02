@@ -1,0 +1,567 @@
+import qrcode from 'qrcode-generator';
+import { readBarcodes, prepareZXingModule } from 'zxing-wasm/reader';
+import * as b45 from './base45.js';
+import { Encoder, Decoder, parseFrame } from './fountain.js';
+import { packBatch, unpackBatch } from './packets.js';
+import { makeRecord, resolve, contentId, randomId, portable, differingFields } from './records.js';
+import { columnsFromConfig, keyColumns, parseScan, looksLikeScan, toRows, toTSV, toCSV, parseTable } from './qrscout.js';
+import * as db from './db.js';
+import { sampleTSV } from './sample.js';
+import builtInConfig from './config/2026-6329.json';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const kb = n => (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+const ALL = '__all__';
+
+/* ================= state ================= */
+const S = {
+  device: null,       // {id, name}
+  event: '',
+  config: null, cols: [], keys: {},
+  records: [],        // everything held (with seq)
+  view: null,         // resolve() result
+  names: {},          // device id -> name, learned from transfers
+  sources: {},        // sender device id -> [[from,to],...] ranges received
+  eventFilter: null,
+};
+
+function toast(msg, ms = 2600) {
+  const t = $('toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), ms);
+}
+
+let audio = null;
+function beep(kind) {
+  try {
+    audio ??= new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = { good: 1320, dup: 660, bad: 220 }[kind];
+    g.gain.setValueAtTime(0.15, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + (kind === 'bad' ? 0.45 : 0.15));
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.5);
+  } catch { /* sound is optional */ }
+}
+
+function setStatus(msg, kind = '') {
+  const s = $('scan-status'); s.textContent = msg; s.className = kind;
+}
+
+const devName = id => (id === S.device.id ? S.device.name : S.names[id] || `Device ${String(id).slice(0, 4)}`);
+const fmtTime = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/* ================= data ================= */
+async function load() {
+  S.device = await db.getMeta('device', null);
+  if (!S.device) {
+    S.device = { id: randomId(8), name: '' };
+    S.device.name = `Device ${S.device.id.slice(0, 4).toUpperCase()}`;
+    await db.setMeta('device', S.device);
+  }
+  S.event = await db.getMeta('event', '');
+  S.names = await db.getMeta('names', {});
+  S.sources = await db.getMeta('sources', {});
+  setConfig(await db.getMeta('config', builtInConfig), false);
+  S.records = await db.allRecords();
+  refresh();
+}
+
+function setConfig(config, save = true) {
+  S.config = config;
+  S.cols = columnsFromConfig(config);
+  S.keys = keyColumns(S.cols);
+  if (save) db.setMeta('config', config);
+  $('config-desc').textContent = `${config.page_title || config.title || 'Config'}${config.teamNumber ? ` (team ${config.teamNumber})` : ''}: ${S.cols.length} columns.`;
+}
+
+async function store(records, via) {
+  const added = await db.addRecords(records, via);
+  S.records.push(...added);
+  refresh();
+  return added;
+}
+
+const seqMax = () => S.records.reduce((m, r) => Math.max(m, r.seq || 0), 0);
+
+/* ================= scanning QRScout codes ================= */
+async function ingestScan(raw, via = 'scan') {
+  const text = raw.replace(/\r?\n$/, '');
+  if (!looksLikeScan(text)) return { kind: 'bad', msg: "That doesn't look like a QRScout code." };
+  const { values, problem } = parseScan(text, S.cols);
+  const rec = makeRecord({ id: await contentId(text), dev: S.device.id, ev: S.event, v: values });
+  const added = await store([rec], via);
+  const label = entryLabel(values);
+  if (!added.length) return { kind: 'dup', msg: `Already have ${label}.` };
+  if (problem) return { kind: 'warn', msg: `Added ${label}, but: ${problem}` };
+  return { kind: 'good', msg: `Added ${label}.` };
+}
+
+function entryLabel(v) {
+  const k = S.keys;
+  const parts = [];
+  if (k.match && v[k.match] !== undefined) parts.push(`match ${v[k.match]}`);
+  if (k.team && v[k.team] !== undefined) parts.push(`team ${v[k.team]}`);
+  return (parts.join(', ') || 'entry') + (k.scouter && v[k.scouter] ? ` (${v[k.scouter]})` : '');
+}
+
+async function scanFeedback(raw, via) {
+  const r = await ingestScan(raw, via);
+  setStatus(r.msg, { good: 'good', dup: 'warn', warn: 'warn', bad: 'bad' }[r.kind]);
+  beep(r.kind === 'warn' ? 'dup' : r.kind);
+  return r;
+}
+
+// Barcode scanners act as a keyboard: they "type" the code very fast, with Tab
+// between fields and usually Enter at the end. Collect those keystrokes here
+// (unless the person is typing in a text box) instead of letting Tab move focus.
+const wedge = { buf: '', last: 0, timer: null };
+function isTyping(el) {
+  return el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) && el.type !== 'radio' && el.type !== 'checkbox';
+}
+document.addEventListener('keydown', e => {
+  if (isTyping(e.target) || $('editor').open || $('resolver').open) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const now = performance.now();
+  if (now - wedge.last > 600) wedge.buf = '';
+  wedge.last = now;
+  if (e.key === 'Tab') { e.preventDefault(); wedge.buf += '\t'; }
+  else if (e.key === 'Enter') {
+    if (looksLikeScan(wedge.buf)) { e.preventDefault(); const t = wedge.buf; wedge.buf = ''; scanFeedback(t, 'scan'); }
+    wedge.buf = '';
+    return;
+  } else if (e.key.length === 1) { wedge.buf += e.key; if (wedge.buf.includes('\t')) e.preventDefault(); }
+  else return;
+  clearTimeout(wedge.timer);
+  // scanners set up without an Enter suffix: commit once the burst of keys stops
+  wedge.timer = setTimeout(() => {
+    if ((wedge.buf.match(/\t/g) || []).length >= Math.max(3, S.cols.length - 2)) { const t = wedge.buf; wedge.buf = ''; scanFeedback(t, 'scan'); }
+  }, 350);
+}, true);
+
+$('paste-add').onclick = async () => {
+  const lines = $('paste-box').value.split(/\r?\n/).filter(l => l.trim());
+  let good = 0, dup = 0, bad = 0;
+  for (const l of lines) { const r = await ingestScan(l, 'paste'); r.kind === 'good' || r.kind === 'warn' ? good++ : r.kind === 'dup' ? dup++ : bad++; }
+  setStatus(`Pasted: ${good} added, ${dup} already here${bad ? `, ${bad} not recognised` : ''}.`, bad ? 'warn' : 'good');
+  if (good) $('paste-box').value = '';
+};
+
+/* ================= data view ================= */
+function refresh() {
+  S.view = resolve(S.records);
+  const events = [...new Set(S.records.map(r => r.ev ?? ''))].sort();
+  if (S.eventFilter === null || (S.eventFilter !== ALL && !events.includes(S.eventFilter))) S.eventFilter = events.includes(S.event) ? S.event : ALL;
+  $('event-filter').innerHTML = [`<option value="${ALL}">All events</option>`, ...events.map(e => `<option value="${esc(e)}">${esc(e || '(no event)')}</option>`)].join('');
+  $('event-filter').value = S.eventFilter;
+
+  const conf = S.view.conflicts.length;
+  $('conf-badge').hidden = !conf; $('conf-badge').textContent = conf;
+  $('conflicts').innerHTML = S.view.conflicts.map((f, i) => `<div class="conflict"><span><b>Two corrections disagree</b> for ${esc(entryLabel(f.heads[0].v))}: ${esc(differingFields(f.heads).map(c => colLabel(c)).join(', ') || 'same values')}.</span><button class="act" data-conf="${i}">Pick one</button></div>`).join('');
+
+  $('dev-label').textContent = `· ${S.device.name}`;
+  $('st-seq').textContent = seqMax().toLocaleString();
+  renderTable();
+  renderSendInfo();
+  renderSources();
+}
+const colLabel = code => S.cols.find(c => c.code === code)?.label ?? code;
+
+function visibleFamilies() {
+  const q = $('search').value.trim().toLowerCase();
+  const k = S.keys;
+  let fams = [...S.view.current, ...S.view.conflicts].filter(f => S.eventFilter === ALL || (f.heads[0].ev ?? '') === S.eventFilter);
+  if (q) fams = fams.filter(f => [k.match, k.team, k.scouter, k.station].some(c => c && String(f.heads[0].v[c] ?? '').toLowerCase().includes(q)));
+  const num = x => { const n = parseFloat(x); return Number.isNaN(n) ? Infinity : n; };
+  fams.sort((a, b) => num(b.heads[0].v[k.match]) - num(a.heads[0].v[k.match]) || num(a.heads[0].v[k.team]) - num(b.heads[0].v[k.team]));
+  return fams;
+}
+
+let showAll = false;
+function renderTable() {
+  const fams = visibleFamilies();
+  const k = S.keys;
+  const lead = [k.match, k.team, k.station, k.scouter].filter(Boolean);
+  const rest = S.cols.map(c => c.code).filter(c => !lead.includes(c));
+  const order = [...lead, ...rest];
+  const isNum = c => S.cols.find(x => x.code === c)?.type === 'number';
+  $('table').tHead.innerHTML = `<tr>${order.map(c => `<th class="${isNum(c) ? 'num' : ''}">${esc(colLabel(c))}</th>`).join('')}</tr>`;
+  const limit = showAll ? fams.length : 300;
+  $('table').tBodies[0].innerHTML = fams.slice(0, limit).map(f => {
+    const h = f.heads[0];
+    const cls = f.heads.length > 1 ? 'disputed' : f.members.length > 1 ? 'edited' : '';
+    return `<tr data-fam="${esc(f.key)}" class="${cls}">${order.map(c => `<td class="${isNum(c) ? 'num' : ''}" title="${esc(h.v[c])}">${esc(h.v[c])}</td>`).join('')}</tr>`;
+  }).join('') || `<tr><td colspan="${order.length}" style="padding:28px;color:var(--mute)">${S.records.length ? 'Nothing matches this search or event.' : 'No entries yet. Scan a QRScout code, receive from another device, or import a sheet in Setup.'}</td></tr>`;
+  $('table-note').innerHTML = fams.length > limit ? `Showing ${limit} of ${fams.length.toLocaleString()} entries. <button class="ghost" id="show-all">Show all</button>` : `${fams.length.toLocaleString()} ${fams.length === 1 ? 'entry' : 'entries'} shown. Click a row to view its history or correct it.`;
+  if ($('show-all')) $('show-all').onclick = () => { showAll = true; renderTable(); };
+  const all = [...S.view.current, ...S.view.conflicts].filter(f => S.eventFilter === ALL || (f.heads[0].ev ?? '') === S.eventFilter);
+  $('st-entries').textContent = all.length.toLocaleString();
+  $('st-matches').textContent = new Set(all.map(f => f.heads[0].v[k.match]).filter(x => x !== '' && x != null)).size;
+  $('st-teams').textContent = new Set(all.map(f => f.heads[0].v[k.team]).filter(x => x !== '' && x != null)).size;
+}
+$('search').oninput = () => { showAll = false; renderTable(); };
+$('event-filter').onchange = e => { S.eventFilter = e.target.value; renderTable(); };
+$('table').tBodies[0].onclick = e => {
+  const tr = e.target.closest('tr[data-fam]'); if (!tr) return;
+  const f = S.view.families.get(tr.dataset.fam);
+  f.heads.length > 1 ? openResolver(f) : openEditor(f);
+};
+$('conflicts').onclick = e => { const b = e.target.closest('[data-conf]'); if (b) openResolver(S.view.conflicts[+b.dataset.conf]); };
+
+function exportRows() {
+  const fams = visibleFamilies().filter(f => f.heads.length === 1).reverse(); // oldest match first, like the sheet
+  return toRows(fams.map(f => f.heads[0].v), S.cols);
+}
+$('copy-rows').onclick = async () => {
+  const { header, rows } = exportRows();
+  try { await navigator.clipboard.writeText(toTSV(header, rows, false)); toast(`Copied ${rows.length} rows. Paste into the first empty row under your sheet's header.`); }
+  catch { toast('Copy was blocked by the browser. Use Download CSV instead.'); }
+};
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const fileSafe = s => (s || 'scouting').replace(/[^\w-]+/g, '_');
+$('dl-csv').onclick = () => {
+  const { header, rows } = exportRows();
+  download(`${fileSafe(S.eventFilter === ALL ? 'all-events' : S.eventFilter)}.csv`, '﻿' + toCSV(header, rows), 'text/csv');
+};
+
+/* ================= editing and history ================= */
+let editing = null;
+function fieldInput(col, value) {
+  const id = 'f-' + col.code, v = value ?? '';
+  if (col.type === 'boolean') return `<label class="check"><input type="checkbox" id="${id}" ${String(v).toLowerCase() === 'true' ? 'checked' : ''}> ${esc(col.label)}</label>`;
+  if (col.type === 'select' && col.choices) {
+    const opts = Object.entries(col.choices);
+    if (v !== '' && !opts.some(([k]) => k === String(v))) opts.unshift([String(v), String(v)]);
+    return `<label>${esc(col.label)}<select id="${id}">${opts.map(([k, t]) => `<option value="${esc(k)}" ${k === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+  }
+  const type = col.type === 'number' ? 'text" inputmode="decimal' : 'text';
+  return `<label>${esc(col.label)}<input type="${type}" id="${id}" value="${esc(v)}"></label>`;
+}
+function readInput(col) {
+  const el = $('f-' + col.code);
+  if (!el) return undefined;
+  return el.type === 'checkbox' ? String(el.checked) : el.value;
+}
+
+function openEditor(fam) {
+  if (!fam) return;
+  editing = fam;
+  const h = fam.heads[0];
+  $('ed-title').textContent = entryLabel(h.v);
+  const sections = [...new Set(S.cols.map(c => c.section))];
+  const extra = Object.keys(h.v).filter(c => !S.cols.some(x => x.code === c));
+  const history = fam.members.map((m, i) => {
+    const prev = fam.members.find(x => m.rep.includes(x.id));
+    const changed = prev ? differingFields([prev, m]).map(colLabel) : [];
+    const what = m.rep.length > 1 ? 'Picked this version after a disagreement' : m.del ? 'Deleted' : !m.rep.length ? 'Recorded' : changed.length ? `Changed ${changed.join(', ')}` : 'Corrected (no changes)';
+    return `<div><b>${esc(what)}</b> · ${esc(fmtTime(m.t))} · ${esc(devName(m.dev))}${m.seq ? ` · #${m.seq} here` : ''}</div>`;
+  }).join('');
+  $('ed-body').innerHTML = sections.map(s => `<fieldset><legend>${esc(s)}</legend>${S.cols.filter(c => c.section === s).map(c => fieldInput(c, h.v[c.code])).join('')}</fieldset>`).join('')
+    + (extra.length ? `<fieldset><legend>Not in current config</legend>${extra.map(c => fieldInput({ code: c, label: c, type: 'text' }, h.v[c])).join('')}</fieldset>` : '')
+    + `<div><h2 style="font-size:16px;margin-bottom:8px">History</h2><div class="hist">${history}</div></div>`;
+  $('editor').showModal();
+}
+$('ed-save').onclick = async () => {
+  const h = editing.heads[0];
+  const v = { ...h.v };
+  for (const c of S.cols) { const x = readInput(c); if (x !== undefined) v[c.code] = x; }
+  for (const c of Object.keys(h.v)) { const x = readInput({ code: c }); if (x !== undefined) v[c] = x; }
+  if (!differingFields([h, { v }]).length) { $('editor').close(); return; }
+  await store([makeRecord({ dev: S.device.id, ev: h.ev, v, rep: [h.id] })], 'edit');
+  $('editor').close();
+  toast('Correction saved. It will travel to other devices with the next sync.');
+};
+$('ed-delete').onclick = async () => {
+  if (!confirm('Delete this entry? Other devices will remove it too after the next sync. Its history is kept.')) return;
+  const h = editing.heads[0];
+  await store([makeRecord({ dev: S.device.id, ev: h.ev, v: {}, rep: [h.id], del: true })], 'edit');
+  $('editor').close();
+  toast('Entry deleted.');
+};
+
+function openResolver(fam) {
+  const diff = differingFields(fam.heads);
+  $('rs-body').innerHTML = `<p style="margin:0">${esc(entryLabel(fam.heads[0].v))} was corrected on two devices that hadn't synced with each other. Pick the version to keep. You can still edit it afterwards.</p>
+    <div class="pick">${fam.heads.map((h, i) => `<div class="card">
+      <div><b>${h.del ? 'Deleted' : 'Version ' + (i + 1)}</b><p class="note">${esc(devName(h.dev))} · ${esc(fmtTime(h.t))}</p></div>
+      <dl class="diff">${diff.map(c => `<dt>${esc(colLabel(c))}</dt><dd>${esc(h.v[c] ?? '–')}</dd>`).join('')}</dl>
+      <button type="button" class="act mint" data-keep="${i}">Keep this one</button></div>`).join('')}</div>`;
+  $('rs-body').onclick = async e => {
+    const b = e.target.closest('[data-keep]'); if (!b) return;
+    const keep = fam.heads[+b.dataset.keep];
+    await store([makeRecord({ dev: S.device.id, ev: keep.ev, v: keep.v, del: !!keep.del, rep: fam.heads.map(h => h.id) })], 'resolve');
+    $('resolver').close();
+    toast('Resolved.');
+  };
+  $('resolver').showModal();
+}
+
+/* ================= send ================= */
+let enc = null, seq = 0, timer = null, sendBatch = null;
+
+function selectedRange() {
+  const max = seqMax();
+  const since = document.querySelector('input[name=range]:checked').value === 'since' ? Math.max(1, +$('since').value || 1) : 1;
+  return { from: since, to: max };
+}
+function renderSendInfo() {
+  const { from, to } = selectedRange();
+  const n = S.records.filter(r => r.seq >= from).length;
+  $('send-count').textContent = `${n.toLocaleString()} record${n === 1 ? '' : 's'}`;
+  $('send-desc').textContent = to ? `#${from.toLocaleString()} to #${to.toLocaleString()} of ${devName(S.device.id)}'s log` : 'Nothing to send yet.';
+  if (!timer) $('since').max = Math.max(1, to);
+}
+
+async function buildSend() {
+  const { from, to } = selectedRange();
+  const records = S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
+  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records });
+  enc = new Encoder(bytes, +$('frame-size').value);
+  seq = 0;
+  sendBatch = { from, to, n: records.length, size: bytes.length };
+  const fps = +$('fps').value;
+  $('fps-out').textContent = fps + ' frames/s';
+  $('frame-no').textContent = `${enc.K} frames minimum · ${kb(bytes.length)} compressed · about ${Math.ceil(enc.K * 1.1 / fps)} s if every frame is caught`;
+  drawFrame();
+}
+function drawFrame() {
+  const qr = qrcode(0, 'M');
+  qr.addData(b45.encode(enc.frame(seq)), 'Alphanumeric');
+  qr.make();
+  const n = qr.getModuleCount(), quiet = 4, c = $('qr');
+  const size = Math.min(c.parentElement.clientWidth - 12, window.innerHeight * 0.78, 900);
+  const px = Math.max(1, Math.floor(size / (n + quiet * 2))), dim = px * (n + quiet * 2);
+  c.width = c.height = dim;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, dim, dim); g.fillStyle = '#000';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) g.fillRect((x + quiet) * px, (y + quiet) * px, px, px);
+}
+async function play() {
+  await buildSend();
+  clearInterval(timer);
+  timer = setInterval(() => { seq++; drawFrame(); }, 1000 / +$('fps').value);
+  $('play').textContent = 'Stop sending';
+}
+function stopSend() { clearInterval(timer); timer = null; $('play').textContent = 'Start sending'; }
+$('play').onclick = () => (timer ? stopSend() : play());
+for (const el of [$('frame-size'), $('fps'), $('since'), ...document.querySelectorAll('input[name=range]')]) {
+  el.addEventListener('input', () => { renderSendInfo(); $('fps-out').textContent = $('fps').value + ' frames/s'; if (timer) play(); else buildSend(); });
+}
+window.addEventListener('resize', () => enc && drawFrame());
+
+/* ================= receive ================= */
+prepareZXingModule({ overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? new URL('zxing_reader.wasm', location.href).href : prefix + path) } });
+const detector = 'BarcodeDetector' in window ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+const useBuiltIn = () => detector && $('reader').value !== 'zxing';
+const scratch = document.createElement('canvas');
+let stream = null, scanning = false, dec = null, rxStart = 0;
+const recentScans = new Map(); // text -> time, so a code held in view isn't processed 30 times a second
+
+async function readCodes(video) {
+  if (useBuiltIn()) { try { return (await detector.detect(video)).map(c => c.rawValue); } catch { /* use ZXing */ } }
+  const w = video.videoWidth, h = video.videoHeight;
+  scratch.width = w; scratch.height = h;
+  const g = scratch.getContext('2d', { willReadFrequently: true });
+  g.drawImage(video, 0, 0, w, h);
+  const found = await readBarcodes(g.getImageData(0, 0, w, h), { formats: ['QRCode'], tryHarder: true, maxNumberOfSymbols: 1 });
+  return found.filter(r => r.isValid).map(r => r.text);
+}
+
+async function handleCode(text) {
+  let f = null;
+  try { f = parseFrame(b45.decode(text)); } catch { f = null; }
+  if (!f) {
+    if (!looksLikeScan(text)) { $('rx-status').textContent = "Saw a QR code that isn't scouting data."; return; }
+    const now = Date.now();
+    if (now - (recentScans.get(text) || 0) < 4000) return;
+    recentScans.set(text, now);
+    const r = await ingestScan(text, 'camera');
+    $('rx-status').textContent = r.msg;
+    beep(r.kind === 'warn' ? 'dup' : r.kind);
+    return;
+  }
+  if (!dec || !dec.matches(f)) {
+    dec = new Decoder(f); rxStart = performance.now();
+    $('rx-status').textContent = 'Receiving… keep the code in view.';
+  }
+  let r;
+  try { r = dec.add(f); } catch (e) { $('rx-status').textContent = 'That transfer arrived damaged. Starting over.'; dec = null; return; }
+  const secs = (performance.now() - rxStart) / 1000;
+  $('progress').max = dec.K; $('progress').value = dec.rank;
+  $('rx-pct').textContent = Math.floor(100 * dec.rank / dec.K) + '%';
+  $('rx-detail').textContent = `${dec.rank} of ${dec.K} pieces · ${secs.toFixed(1)} s`;
+  if (r === 'done') await finishTransfer(dec.result, secs);
+}
+
+async function finishTransfer(bytes, secs) {
+  stopCamera();
+  dec = null;
+  let batch;
+  try { batch = await unpackBatch(bytes); } catch (e) { $('rx-status').textContent = e.message; beep('bad'); return; }
+  const added = await store(batch.records, 'transfer');
+  S.names[batch.src] = batch.name;
+  await db.setMeta('names', S.names);
+  noteRange(batch.src, batch.from, batch.to);
+  await db.setMeta('sources', S.sources);
+  $('rx-pct').textContent = 'Done';
+  const n = batch.records.length, plural = (x, w) => `${x.toLocaleString()} ${w}${x === 1 ? '' : 's'}`;
+  $('rx-status').innerHTML = `<b>Received ${plural(n, 'record')} from ${esc(batch.name)} in ${secs.toFixed(1)} s.</b> ${added.length.toLocaleString()} new here, ${(n - added.length).toLocaleString()} already held.`;
+  beep('good'); if (navigator.vibrate) navigator.vibrate(200);
+  refresh();
+}
+
+// Remember which parts of each device's log this device has received.
+function noteRange(src, from, to) {
+  const rs = [...(S.sources[src] || []), [from, to]].sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const r of rs) { const last = merged[merged.length - 1]; if (last && r[0] <= last[1] + 1) last[1] = Math.max(last[1], r[1]); else merged.push([...r]); }
+  S.sources[src] = merged;
+}
+function renderSources() {
+  const items = Object.entries(S.sources).map(([src, rs]) => {
+    const upTo = rs[0][0] <= 1 ? rs[0][1] : 0;
+    const gap = rs.length > 1 || rs[0][0] > 1;
+    return `<li>${esc(devName(src))}: have its log through <b>#${upTo.toLocaleString()}</b>${gap ? ` <span style="color:#c98a00">(with gaps; ask for “Everything” to fill them)</span>` : `. Next time ask for <b>since #${(upTo + 1).toLocaleString()}</b>.`}</li>`;
+  });
+  $('rx-sources').innerHTML = items.length ? `<ul style="margin:0;padding-left:18px">${items.join('')}</ul>` : '';
+}
+
+async function scanLoop(video) {
+  scanning = true;
+  while (scanning) {
+    if (video.readyState >= 2) { for (const t of await readCodes(video)) await handleCode(t); }
+    await new Promise(r => requestAnimationFrame(r));
+  }
+}
+async function startCamera() {
+  stopCamera();
+  const id = $('camera').value;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: id ? { deviceId: { exact: id }, width: { ideal: 1920 }, height: { ideal: 1080 } } : { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
+    });
+  } catch (e) { $('rx-status').textContent = 'Camera unavailable: ' + e.message; return; }
+  const video = $('video');
+  video.srcObject = stream; await video.play();
+  $('cam-btn').textContent = 'Stop camera';
+  $('rx-pct').textContent = 'Looking…'; $('progress').value = 0;
+  $('rx-detail').textContent = useBuiltIn() ? "Using this device's built-in QR reader." : 'Using the ZXing QR reader.';
+  if ($('camera').options.length <= 1) await listCameras();
+  scanLoop(video);
+}
+function stopCamera() {
+  scanning = false;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('cam-btn').textContent = 'Start camera';
+}
+async function listCameras() {
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  const sel = $('camera'), cur = sel.value;
+  sel.innerHTML = '<option value="">Default (back camera)</option>' + cams.map(c => `<option value="${esc(c.deviceId)}">${esc(c.label || 'Camera')}</option>`).join('');
+  sel.value = cur;
+}
+$('cam-btn').onclick = () => (stream ? stopCamera() : startCamera());
+$('camera').onchange = () => stream && startCamera();
+$('reader').onchange = () => stream && startCamera();
+if (!detector) $('reader').disabled = true;
+
+/* ================= setup ================= */
+$('dev-name').onchange = async e => { S.device.name = e.target.value.trim() || S.device.name; await db.setMeta('device', S.device); refresh(); };
+$('event-name').onchange = async e => { S.event = e.target.value.trim(); await db.setMeta('event', S.event); S.eventFilter = null; refresh(); };
+$('config-file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const c = JSON.parse(await f.text());
+    if (!Array.isArray(c.sections)) throw new Error('no sections');
+    setConfig(c); refresh(); toast('Config loaded.');
+  } catch { toast("That file isn't a QRScout config.json."); }
+  e.target.value = '';
+};
+$('config-reset').onclick = () => { setConfig(builtInConfig); refresh(); toast('Using the built-in 2026 config.'); };
+
+async function importTable(text, ev, via) {
+  const rows = parseTable(text);
+  if (!rows.length) return 0;
+  const labels = S.cols.map(c => c.label);
+  const first = rows[0].filter((x, i) => x === labels[i]).length;
+  const body = first >= Math.min(5, labels.length / 2) ? rows.slice(1) : rows;
+  const recs = [];
+  for (const r of body) {
+    const v = {};
+    S.cols.forEach((c, i) => { v[c.code] = r[i] ?? ''; });
+    recs.push(makeRecord({ id: await contentId(r.join('\t')), dev: S.device.id, ev, v }));
+  }
+  return (await store(recs, via)).length;
+}
+$('import-file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const text = await f.text();
+  e.target.value = '';
+  try {
+    if (f.name.endsWith('.json')) {
+      const b = JSON.parse(text);
+      if (!Array.isArray(b.records)) throw new Error();
+      const added = await store(b.records.map(portable), 'restore');
+      toast(`Restored ${added.length.toLocaleString()} new records (${(b.records.length - added.length).toLocaleString()} already here).`);
+    } else {
+      const n = await importTable(text, S.event, 'import');
+      toast(`Imported ${n.toLocaleString()} new entries into ${S.event || '(no event)'}.`);
+    }
+  } catch { toast("Couldn't read that file."); }
+};
+$('backup').onclick = () => {
+  const records = [...S.records].sort((a, b) => a.seq - b.seq).map(portable);
+  download(`scout-sync-backup-${fileSafe(S.device.name)}-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify({ app: 'scout-sync', v: 1, device: S.device, config: S.config, records }), 'application/json');
+};
+$('sample').onclick = async () => {
+  const n = await importTable(sampleTSV(), 'Sample (fake data)', 'import');
+  S.eventFilter = 'Sample (fake data)';
+  refresh();
+  toast(n ? `Added ${n.toLocaleString()} fake entries under "Sample (fake data)".` : 'The sample is already here.');
+};
+$('erase').onclick = async () => {
+  if (!confirm(`Erase all ${S.records.length.toLocaleString()} records from this device? This can't be undone here.`)) return;
+  await db.wipe();
+  S.records = []; S.names = {}; S.sources = {}; S.event = ''; S.eventFilter = null;
+  setConfig(builtInConfig);
+  refresh(); renderSetup();
+  toast('This device has been erased.');
+};
+
+async function renderSetup() {
+  $('dev-name').value = S.device.name;
+  $('event-name').value = S.event;
+  $('dev-id').textContent = S.device.id;
+  let state = 'Unknown';
+  try {
+    const persisted = await navigator.storage?.persisted?.();
+    const est = await navigator.storage?.estimate?.();
+    state = `${persisted ? 'Kept permanently' : 'May be cleared by the browser if space runs low or the site goes unused. Add it to the home screen.'}${est ? ` · using ${kb(est.usage || 0)}` : ''}`;
+  } catch { /* not supported */ }
+  $('storage-state').textContent = state;
+}
+
+/* ================= tabs and start ================= */
+const TABS = ['data', 'send', 'receive', 'setup'];
+function show(tab) {
+  for (const t of TABS) { $('tab-' + t).setAttribute('aria-selected', t === tab); $('panel-' + t).hidden = t !== tab; }
+  if (tab !== 'receive') stopCamera();
+  if (tab !== 'send') stopSend();
+  if (tab === 'send') buildSend();
+  if (tab === 'setup') renderSetup();
+  if (location.hash.slice(1) !== tab) history.replaceState(null, '', '#' + tab);
+}
+for (const t of TABS) $('tab-' + t).onclick = () => show(t);
+
+(async () => {
+  // Small screens can't draw the densest code big enough for another camera to read.
+  if (Math.min(screen.width, innerWidth) < 700) $('frame-size').value = '600';
+  await load();
+  try { await navigator.storage?.persist?.(); } catch { /* optional */ }
+  show(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'data');
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

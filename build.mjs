@@ -1,18 +1,35 @@
-// Bundles src/ into one self-contained dist/index.html (plus a tiny offline service worker).
+// Bundles src/ into docs/ (what GitHub Pages serves):
+//   index.html          the hub app
+//   transfer-test.html  the original QR transfer prototype
+//   zxing_reader.wasm   QR reader engine, served locally so it works offline
+//   sw.js               caches everything so the app opens with no signal
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
 
-const out = await build({ entryPoints: ['src/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', write: false });
-const js = out.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
-const html = readFileSync('src/index.html', 'utf8').replace('/*APP*/', () => js);
 mkdirSync('docs', { recursive: true });
-writeFileSync('docs/index.html', html);
+const pages = [['src/hub.js', 'src/index.html', 'docs/index.html'], ['src/transfer-test.js', 'src/transfer-test.html', 'docs/transfer-test.html']];
+for (const [entry, tpl, out] of pages) {
+  const res = await build({ entryPoints: [entry], bundle: true, minify: true, format: 'iife', target: ['es2020', 'safari15'], write: false, loader: { '.json': 'json' } });
+  const js = res.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+  const html = readFileSync(tpl, 'utf8').replace('/*APP*/', () => js);
+  writeFileSync(out, html);
+  console.log(out, (html.length / 1024).toFixed(0), 'KB');
+}
 copyFileSync('node_modules/zxing-wasm/dist/reader/zxing_reader.wasm', 'docs/zxing_reader.wasm');
+for (const f of ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png']) if (existsSync('assets/' + f)) copyFileSync('assets/' + f, 'docs/' + f);
+
+writeFileSync('docs/manifest.webmanifest', JSON.stringify({
+  name: 'Scout Sync', short_name: 'Scout Sync', start_url: './', scope: './', display: 'standalone',
+  background_color: '#0b0b0b', theme_color: '#0b0b0b',
+  icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }, { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }],
+}, null, 2));
+
 const version = Date.now().toString(36);
-writeFileSync('docs/sw.js', `// Caches the page so it opens with no signal.
+const files = ['./', './index.html', './transfer-test.html', './zxing_reader.wasm', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png'];
+writeFileSync('docs/sw.js', `// Caches the app so it opens with no signal. Online, it fetches fresh copies
+// (so updates arrive) and falls back to the cache when the network fails.
 const C='scout-sync-${version}';
-self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(['./','./index.html','./zxing_reader.wasm'])))});
+self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(${JSON.stringify(files)})))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n!==C).map(n=>caches.delete(n)))).then(()=>self.clients.claim())));
-self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(fetch(e.request).then(r=>{const cl=r.clone();caches.open(C).then(c=>c.put(e.request,cl));return r}).catch(()=>caches.match(e.request,{ignoreSearch:true}).then(r=>r||caches.match('./index.html'))))});
+self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(fetch(e.request).then(r=>{if(r.ok){const cl=r.clone();caches.open(C).then(c=>c.put(e.request,cl))}return r}).catch(()=>caches.match(e.request,{ignoreSearch:true}).then(r=>r||caches.match('./index.html'))))});
 `);
-console.log('docs/index.html', (html.length / 1024).toFixed(0), 'KB');

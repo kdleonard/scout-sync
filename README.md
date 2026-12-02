@@ -1,42 +1,36 @@
-# Scout Sync: QR transfer test
+# Scout Sync
 
-A prototype for moving a whole event's scouting data between devices with **no network at all**. It uses one animated QR code built on a fountain code.
+Offline-first FRC scouting data hub. It collects QRScout entries, keeps every correction, and moves a whole event's data between devices with an animated QR code. No Wi-Fi or hotspot is needed, so it stays clear of the event wireless rules (E301).
 
-- **Send** shows a QR code that changes several times a second. Each frame holds either one piece of the data or a random mix of pieces.
-- **Receive** points a camera at it. Frames can be caught in any order and missed frames don't matter. Once it has slightly more frames than there are pieces, it rebuilds the data and checks it against a fingerprint.
+**Open it:** https://kdleonard.github.io/scout-sync/. After the first load it works with no signal. On iPads, use Share → Add to Home Screen.
 
-Any device can send or receive, and **Send this onward** passes received data along to the next device.
+## What it does
 
-## Try it
-
-Open the GitHub Pages site on two devices, for example a Windows PC (Chrome or Edge) and an Android phone (Chrome).
-
-1. On the PC: **Send** → **Start sending**.
-2. On the phone: **Receive** → **Start camera**, then hold the phone so the code fills most of the guide box.
-3. When it finishes, check that the fingerprint matches on both screens.
-
-The sample data is fake. It's shaped like the 2026 QRScout "Data Entry" sheet: 124 matches, about 12 records each, roughly 66 KB compressed. You can also load your own CSV/TSV export.
-
-Things to experiment with: **Data per frame** (smaller codes are easier to scan, bigger ones carry more) and **Speed**. After the page has loaded once it's cached, so it also opens in airplane mode.
+- **Data tab:** a barcode scanner (in keyboard mode) or the camera adds QRScout codes. Scanning the same code twice is ignored. The table shows the current version of every entry. Click a row to correct it or see its history. **Copy for Sheets/Excel** copies rows in Data Entry column order; **Download CSV** saves them.
+- **Send / Receive:** move records between any two devices with one animated QR code. A full event (about 1,500 entries) takes roughly 8 seconds. **Since #** sends only what's new, and the Receive screen tells you which number to ask for next time. Receive also reads single QRScout codes, so a phone can collect scans as well.
+- **Corrections:** any device can correct an entry. A correction is a new record that says which version it replaces, so syncing in any order gives every device the same result. If two devices correct the same entry without syncing in between, the entry is flagged ⚠ and someone picks the right version.
+- **Setup:** device name, current event, the QRScout `config.json` (the built-in one is team 6329's 2026 config), CSV/TSV import, full backup and restore, and a fake sample event for testing.
 
 ## How it works
 
-| File | What it does |
+| File | |
 |---|---|
-| `src/fountain.js` | Splits data into blocks; frames carry blocks or random XOR mixes; the receiver solves for blocks with Gaussian elimination over GF(2) and checks a CRC32 |
-| `src/base45.js` | Encodes bytes into the QR "alphanumeric" character set (RFC 9285), the densest text mode |
-| `src/app.js` | Page logic: compression (deflate), QR drawing, camera, reading (the phone's built-in `BarcodeDetector`, else ZXing) |
-| `src/sample.js` | Fake data generator |
-| `build.mjs` | Bundles everything into `docs/` (what GitHub Pages serves) |
+| `src/records.js` | Record format. Records are only ever added; a correction lists the ids it replaces (`rep`). `resolve()` groups records into entries and finds the current version, disagreements and deletions. The result doesn't depend on arrival order. |
+| `src/db.js` | On-device storage (IndexedDB). Each new record gets this device's next arrival number (`seq`). |
+| `src/packets.js` | Transfer contents: a slice of one device's log, compressed. |
+| `src/fountain.js`, `src/base45.js` | Fountain-coded animated QR. Frames can be caught in any order; any ~K of them rebuild the data. |
+| `src/qrscout.js` | Reads QRScout configs and scans. Column order matches QRScout's output and the Data Entry sheet. |
+| `src/hub.js`, `src/index.html` | The app. |
+| `src/transfer-test.*` | The original transfer prototype, at `/transfer-test.html`. |
 
-Frame format: an 18-byte header (magic, session id, piece count, data length, CRC32, frame number), then the payload, then base45 encoding.
+A record looks like `{ id, t, dev, ev, rep: [ids it replaces], del?, v: { fieldCode: value } }`. Scanned QRScout codes get an id derived from their content, which is why re-scanning is harmless.
 
 ## Develop
 
 ```
 npm install
-npm test          # fountain-code + base45 checks
-npm run build     # writes docs/
+npm test            # unit tests
+npm run build       # writes docs/ (served by GitHub Pages)
+python3 -m http.server 8766 -d docs &
+python3 test/e2e_hub.py   # two-device end-to-end test in headless Chrome (needs Playwright + ffmpeg)
 ```
-
-`test/e2e_capture.py` and `test/e2e_receive.py` run a full send → fake-camera → receive test in headless Chrome using Playwright.

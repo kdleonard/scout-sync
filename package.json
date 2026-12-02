@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test/fountain.test.mjs"
+    "test": "node test/fountain.test.mjs && node test/records.test.mjs && node test/qrscout.test.mjs && node test/packets.test.mjs"
   },
   "license": "ISC",
   "dependencies": {
