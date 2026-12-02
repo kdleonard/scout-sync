@@ -12,6 +12,7 @@ import { initScout, loadScout } from './scout.js';
 import { initViews, setData as setViewData, go as goSub, currentSub, openCustomize, initCustomize, hiddenColumns } from './views.js';
 import { fetchEventData, forTransfer, mergeReceived } from './tba.js';
 import { initConfigEditor, openConfigEditor, copyColumnNames } from './config-editor.js';
+import { cloudSync, cloudCall } from './cloud.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -32,6 +33,7 @@ const S = {
   tba: null,          // event data from TBA/Statbotics (see tba.js)
   picklists: {},      // event name -> { tiers, picked, updated }
   teamColors: {},     // team -> { p: primary hex, s: secondary hex } from frc-colors.com
+  cloud: null,        // { url, key } of the team Google Sheet
   useTeamColors: true,
   sort: null,         // entries table sort { code, dir }
 };
@@ -76,6 +78,7 @@ async function load() {
   S.picklists = await db.getMeta('picklists', {});
   S.teamColors = await db.getMeta('team-colors', {});
   S.useTeamColors = await db.getMeta('use-team-colors', true);
+  S.cloud = await db.getMeta('cloud', null);
   setConfig(await db.getMeta('config', builtInConfig), false);
   S.records = await db.allRecords();
   refresh();
@@ -94,6 +97,7 @@ async function store(records, via) {
   const added = await db.addRecords(records, via);
   S.records.push(...added);
   refresh();
+  if (added.length && via !== 'cloud') soonCloudSync();
   return added;
 }
 
@@ -374,7 +378,7 @@ function renderSendInfo() {
 async function buildSend() {
   const { from, to } = selectedRange();
   const records = S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
-  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists, teamColors: S.teamColors } });
+  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists, teamColors: S.teamColors, cloud: S.cloud?.url ? S.cloud : undefined } });
   enc = new Encoder(bytes, +$('frame-size').value);
   seq = 0;
   sendBatch = { from, to, n: records.length, size: bytes.length };
@@ -483,6 +487,11 @@ async function adoptExtras(batch) {
   if (x.tba && (!S.tba || x.tba.event === S.tba.event || (x.tba.fetched || 0) > (S.tba.fetched || 0))) {
     const merged = mergeReceived(S.tba, x.tba);
     if (merged !== S.tba) { S.tba = merged; await db.setMeta('tba-data', S.tba); html += `<br><span class="note">Got ${esc(batch.name)}'s TBA data (${esc(x.tba.event)}).</span>`; }
+  }
+  if (x.cloud?.url && !S.cloud?.url) {
+    S.cloud = x.cloud; await db.setMeta('cloud', S.cloud);
+    html += `<br><span class="note">Got ${esc(batch.name)}'s cloud settings. This device will sync with the team sheet whenever it's online.</span>`;
+    setTimeout(() => cloudRun(), 1000);
   }
   if (x.teamColors) {
     const before = Object.keys(S.teamColors).length;
@@ -653,6 +662,57 @@ async function colorSync(ev, force = false) {
   } catch { /* colours are optional */ }
 }
 
+/* ---------- cloud (team Google Sheet) ---------- */
+let cloudBusy = false, cloudTimer = null;
+function setCloudState(kind, text) {
+  $('cloud-status').textContent = text;
+  const dot = $('cloud-dot');
+  dot.hidden = !S.cloud;
+  dot.style.background = { ok: 'var(--good)', warn: '#e0a400', bad: '#ff6b6b' }[kind] || 'var(--mute)';
+  dot.title = text;
+}
+function soonCloudSync() { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudRun(), 15000); }
+async function cloudRun(manual = false) {
+  if (!S.cloud?.url || !S.cloud?.key) { if (manual) setCloudState('bad', 'Enter the web app URL and team password first.'); return; }
+  if (cloudBusy) return;
+  if (!navigator.onLine) { setCloudState('warn', 'Offline. Will sync when this device is back online.'); return; }
+  cloudBusy = true;
+  setCloudState('', 'Syncing…');
+  try {
+    const res = await cloudSync({
+      url: S.cloud.url, key: S.cloud.key, deviceId: S.device.id,
+      records: () => S.records,
+      pushedSeq: await db.getMeta('cloud-pushed', 0), pulledSeq: await db.getMeta('cloud-pulled', 0),
+      columns: S.cols.map(c => ({ code: c.code, label: c.label })),
+      picklists: S.picklists,
+      store: recs => store(recs, 'cloud'),
+    });
+    await db.setMeta('cloud-pushed', res.pushedSeq); await db.setMeta('cloud-pulled', res.pulledSeq);
+    let gotPick = false;
+    for (const [ev, p] of Object.entries(res.picklists || {})) if ((p?.updated || 0) > (S.picklists[ev]?.updated || 0)) { S.picklists[ev] = p; gotPick = true; }
+    if (gotPick) { await db.setMeta('picklists', S.picklists); refresh(); }
+    const when = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    setCloudState('ok', `Synced at ${when}: sent ${res.pushed}, received ${res.pulled}.`);
+    await db.setMeta('cloud-last', Date.now());
+    if (manual) toast(`Cloud sync done: sent ${res.pushed} new, received ${res.pulled} new.`);
+  } catch (e) {
+    setCloudState('bad', `Couldn't sync: ${e.message.replace(/\.$/, '')}.`);
+    if (manual) toast(`Cloud sync failed: ${e.message.replace(/\.$/, '')}.`, 5000);
+  } finally { cloudBusy = false; }
+}
+async function saveCloudSettings() {
+  const url = $('cloud-url').value.trim(), key = $('cloud-key').value.trim();
+  const changed = url !== (S.cloud?.url || '');
+  S.cloud = url || key ? { url, key } : null;
+  await db.setMeta('cloud', S.cloud);
+  if (changed) { await db.setMeta('cloud-pushed', 0); await db.setMeta('cloud-pulled', 0); } // a different sheet: send and fetch everything
+}
+$('cloud-sync').onclick = async () => { await saveCloudSettings(); cloudRun(true); };
+for (const id of ['cloud-url', 'cloud-key']) $(id).addEventListener('change', saveCloudSettings);
+window.addEventListener('online', () => cloudRun());
+setInterval(() => { if (document.visibilityState === 'visible') cloudRun(); }, 2 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cloudRun(); });
+
 // Refresh event data from TBA whenever online: on start, on reconnect, every 5 minutes, or on demand.
 let tbaBusy = false;
 async function tbaSync(force = false) {
@@ -713,7 +773,7 @@ $('sample').onclick = async () => {
 $('erase').onclick = async () => {
   if (!confirm(`Erase all ${S.records.length.toLocaleString()} records from this device? This can't be undone here.`)) return;
   await db.wipe();
-  S.records = []; S.names = {}; S.sources = {}; S.event = ''; S.eventFilter = null; S.schedule = null;
+  S.records = []; S.names = {}; S.sources = {}; S.event = ''; S.eventFilter = null; S.schedule = null; S.cloud = null;
   setConfig(builtInConfig);
   refresh(); renderSetup();
   toast('This device has been erased.');
@@ -722,6 +782,7 @@ $('erase').onclick = async () => {
 $('use-team-colors').onchange = async e => { S.useTeamColors = e.target.checked; await db.setMeta('use-team-colors', S.useTeamColors); pushViews(); };
 async function renderSetup() {
   $('use-team-colors').checked = S.useTeamColors;
+  $('cloud-url').value = S.cloud?.url || ''; $('cloud-key').value = S.cloud?.key || '';
   $('dev-name').value = S.device.name;
   $('event-name').value = S.event;
   $('dev-id').textContent = S.device.id;
@@ -786,5 +847,6 @@ window.addEventListener('resize', setHead); setHead();
   const want = location.hash.slice(1);
   show(TABS.includes(want) ? want : TABS.includes(last) ? last : 'data');
   tbaSync();
+  if (S.cloud?.url) { setCloudState('', 'Waiting to sync…'); const last = await db.getMeta('cloud-last', 0); if (last) setCloudState('ok', `Last synced ${fmtTime(last)}.`); cloudRun(); }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

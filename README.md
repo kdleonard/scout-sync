@@ -18,6 +18,7 @@ Offline-first FRC scouting data hub. It collects QRScout entries, keeps every co
 - **Team colours:** charts show each team in its own colours from [frc-colors.com](https://frc-colors.com), fetched for the whole event whenever the device is online and passed along in transfers. Colours too dark for the black background fall back to the team's other colour, or are lightened. Two teams with similar colours in a comparison get different ones. You can turn this off in Setup.
 - **Scatter plots:** every dot has a small team-number label. The dot nearest the pointer (or finger) grows and shows its numbers. Click it, or on a touchscreen tap it a second time, to open that team.
 - **Customize** (on every Data page): tick or untick what's shown. Sections apply to the page you're on, metrics apply to every Data page, and chart types apply to Charts. On Entries it picks the table's columns. Settings are saved on the device.
+- **Cloud (team Google Sheet):** paste `apps-script/Code.gs` into a Google Sheet's Apps Script, set a team password from the sheet's Scout Sync menu, and deploy it as a web app (execute as you, access: anyone). Enter the web app URL and password in Setup → Cloud. Any device with internet then pushes its new records and pulls everyone else's: on start, on reconnect, every 2 minutes and shortly after new entries. The sheet keeps every record in `_scout_sync_records`, and rebuilds the **Data Entry** tab with the current version of each entry for the chosen event (Scout Sync menu), so the sheet's formulas keep working. Picklists sync too, and QR transfers hand the cloud settings to devices that don't have them yet. **The Data Entry tab is replaced on every sync**, so import any rows that only exist in the sheet into the app first.
 - **Send / Receive:** move records between any two devices with one animated QR code (a full event takes about 7 seconds). **Since #** sends only what's new. A transfer also carries the sender's schedule, TBA data and picklist (adopted when newer), plus its form and event name (offered, not forced).
 - **Setup:** device name, current event, the form config (editor with checks, load from URL or file, download, reset), the match schedule, TBA event and API keys, import and backup, and test events. With TBA keys set, the device refreshes OPRs, component OPRs, rankings, results and the schedule (plus Statbotics EPA) whenever it's online, every few minutes.
 
@@ -37,6 +38,7 @@ Optional `scoutSync.phases` in the config names the game's phases for timelines,
 | `src/views.js`, `src/charts.js` | The Data sub-pages and the chart helpers they share. |
 | `src/tba.js` | TBA and Statbotics fetching, and merging what transfers bring. |
 | `src/config-editor.js` | The config editor and its checks. |
+| `src/cloud.js`, `apps-script/Code.gs` | Cloud sync: the app side and the Google Sheet side. |
 | `src/hub.js`, `src/index.html` | The app. |
 | `tools/sheet_to_event.py` | Turns a Data Entry sheet into a publishable event file (removes comments, anonymises scouters). |
 | `src/transfer-test.*` | The original transfer prototype, at `/transfer-test.html`. |
@@ -55,4 +57,6 @@ python3 test/e2e_scout.py schedule.csv   # scout form, QR output, Hopper data, s
 python3 test/e2e_views.py tba-fixtures/  # Data pages, TBA sync, picklist, config editor
 TBA_KEY=... python3 test/e2e_custom.py  # live TBA sync and the Customize dialog (key is read from the environment)
 TBA_KEY=... python3 test/e2e_colors.py  # team colours, scatter labels, touch taps
+node test/fake-apps-script.mjs 8788 robots &   # runs apps-script/Code.gs in a stand-in for Google Sheets
+python3 test/e2e_cloud.py              # two devices syncing only through that sheet
 ```
