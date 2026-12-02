@@ -9,14 +9,17 @@
 import json, os, shutil, urllib.request, urllib.parse, urllib.error
 from playwright.sync_api import sync_playwright
 
-CLOUD_SITE, PLAIN_SITE, KEY = 'http://127.0.0.1:8787/', 'http://localhost:8766/', 'test-pass-123'
+import os
+CLOUD_SITE = os.environ.get('CLOUD_SITE', 'http://127.0.0.1:8787/')
+PLAIN_SITE = os.environ.get('PLAIN_SITE', 'http://localhost:8766/')
+KEY = os.environ.get('CLOUD_KEY', 'test-pass-123')
 HOPPER = '2026 Hopper (real, no comments)'
 W = '/tmp/cloudtest'
 shutil.rmtree(W, ignore_errors=True); os.makedirs(W)
 errors, report = [], {}
 
 def api(path, body=None):
-    req = urllib.request.Request(CLOUD_SITE.rstrip('/') + path, data=json.dumps(body).encode() if body else None, method='POST' if body else 'GET')
+    req = urllib.request.Request(CLOUD_SITE.rstrip('/') + path, data=json.dumps(body).encode() if body else None, method='POST' if body else 'GET', headers={'User-Agent': 'Mozilla/5.0 scout-sync-test'})
     try:
         with urllib.request.urlopen(req) as r: return r.status, r.read().decode()
     except urllib.error.HTTPError as e: return e.code, e.read().decode()
