@@ -19,7 +19,7 @@ def launch(p, name, vp):
     pg.on('pageerror', lambda e: errors.append(f'{name}: {e}'))
     pg.on('console', lambda m: m.type == 'error' and 'favicon' not in m.text and errors.append(f'{name} console: {m.text}'))
     pg.on('dialog', lambda d: d.accept())
-    pg.goto(URL + '#setup'); pg.wait_for_selector('#st-seq'); pg.wait_for_timeout(500)
+    pg.goto(URL + '#setup'); pg.wait_for_selector('#st-seq', state='attached'); pg.wait_for_timeout(500)
     return ctx, pg
 
 with sync_playwright() as p:

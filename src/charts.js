@@ -11,10 +11,10 @@ function niceMin(v) { return v >= 0 ? 0 : -niceMax(-v); }
 
 /* one shared tooltip: first line bold (the value), the rest muted; text only */
 let tipEl = null;
-export function setupTooltip(root) {
+export function showTip(el, x, y) {
   tipEl ??= Object.assign(document.createElement('div'), { className: 'viz-tip', hidden: true });
   if (!tipEl.isConnected) document.body.append(tipEl);
-  const show = (el, x, y) => {
+  {
     const lines = el.dataset.tip.split('\n');
     tipEl.replaceChildren();
     const b = document.createElement('b'); b.textContent = lines[0]; tipEl.append(b);
@@ -23,8 +23,15 @@ export function setupTooltip(root) {
     const r = tipEl.getBoundingClientRect();
     tipEl.style.left = Math.min(innerWidth - r.width - 8, Math.max(8, x + 14)) + 'px';
     tipEl.style.top = (y - r.height - 12 < 8 ? y + 18 : y - r.height - 12) + 'px';
-  };
-  root.addEventListener('pointermove', e => { const el = e.target.closest?.('[data-tip]'); if (el) show(el, e.clientX, e.clientY); else tipEl.hidden = true; });
+  }
+}
+export const hideTip = () => { if (tipEl) tipEl.hidden = true; };
+export function setupTooltip(root) {
+  tipEl ??= Object.assign(document.createElement('div'), { className: 'viz-tip', hidden: true });
+  if (!tipEl.isConnected) document.body.append(tipEl);
+  const show = showTip;
+  // charts marked data-nearest manage their own tooltip (nearest point to the pointer)
+  root.addEventListener('pointermove', e => { if (e.target.closest?.('[data-nearest]')) return; const el = e.target.closest?.('[data-tip]'); if (el) show(el, e.clientX, e.clientY); else tipEl.hidden = true; });
   root.addEventListener('pointerleave', () => (tipEl.hidden = true));
   root.addEventListener('focusin', e => { const el = e.target.closest?.('[data-tip]'); if (el) { const r = el.getBoundingClientRect(); show(el, r.left + r.width / 2, r.top); } });
   root.addEventListener('focusout', () => (tipEl.hidden = true));
@@ -49,16 +56,44 @@ export function scatter(el, points, o = {}) {
   s += `<line x1="${X(mx)}" x2="${X(mx)}" y1="${T}" y2="${H - B}" class="refline"/><line x1="${L}" x2="${W - R}" y1="${Y(my)}" y2="${Y(my)}" class="refline"/>`;
   s += `<text class="axis-title" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">${esc(o.xLabel)}</text>`;
   s += `<text class="axis-title" transform="translate(13 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">${esc(o.yLabel)}</text>`;
-  // label the standouts: furthest up-and-right, plus any highlighted
-  const score = p => (p.x - x0) / (x1 - x0 || 1) + (p.y - y0) / (y1 - y0 || 1);
-  const labelled = new Set([...pts].sort((a, b) => score(b) - score(a)).slice(0, o.labelTop ?? 6).map(p => p.id));
+  // every point carries a small team-number label that grows when it's the active point
+  const P = [];
   for (const p of [...pts].sort((a, b) => (a.strong ? 1 : 0) - (b.strong ? 1 : 0))) {
     const cx = X(p.x), cy = Y(p.y), fill = p.color || 'var(--s1)';
-    s += `<g class="pt" data-id="${esc(p.id)}" data-tip="${p.tip || tip([`${p.label}`, `${o.xLabel}: ${fmt(p.x)}`, `${o.yLabel}: ${fmt(p.y)}`])}" tabindex="0"><circle cx="${cx}" cy="${cy}" r="12" fill="transparent"/><circle cx="${cx}" cy="${cy}" r="${p.strong ? 6 : 4.5}" fill="${fill}" class="ring" ${p.strong ? '' : 'opacity=".85"'}/></g>`;
-    if (labelled.has(p.id) || p.strong) s += `<text class="pt-label" x="${cx + 8}" y="${cy - 7}">${esc(p.short ?? p.label)}</text>`;
+    P.push({ id: p.id, cx, cy });
+    s += `<g class="pt${p.strong ? ' strong' : ''}" data-id="${esc(p.id)}" data-tip="${p.tip || tip([`${p.label}`, `${o.xLabel}: ${fmt(p.x)}`, `${o.yLabel}: ${fmt(p.y)}`])}" tabindex="0"><circle cx="${cx}" cy="${cy}" r="${p.strong ? 6 : 4.5}" fill="${fill}" class="ring"/><text class="pt-label" x="${cx + 6}" y="${cy - 6}">${esc(p.short ?? p.label)}</text></g>`;
   }
-  el.innerHTML = s + '</svg>';
-  if (o.onClick) el.querySelectorAll('.pt').forEach(g => (g.onclick = () => o.onClick(g.dataset.id)));
+  el.innerHTML = s.replace('<svg ', '<svg data-nearest="1" ') + '</svg>';
+  const svg = el.querySelector('svg');
+  const byId = id => svg.querySelector(`.pt[data-id="${CSS.escape(id)}"]`);
+  // the pointer picks the closest point within reach (24px mouse, 32px touch), so crowded dots stay usable
+  const nearest = (e, reach) => {
+    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * (W / r.width), y = (e.clientY - r.top) * (H / r.height);
+    let best = null, bd = reach * reach;
+    for (const q of P) { const d = (q.cx - x) ** 2 + (q.cy - y) ** 2; if (d < bd) { bd = d; best = q; } }
+    return best;
+  };
+  let active = null, armed = null;
+  const activate = (q, e) => {
+    if (active && active !== q?.id) byId(active)?.classList.remove('active');
+    active = q?.id ?? null;
+    if (!q) { hideTip(); return; }
+    const g = byId(q.id); g.classList.add('active'); svg.append(g);
+    const r = svg.getBoundingClientRect();
+    showTip(g, r.left + q.cx * (r.width / W), r.top + q.cy * (r.height / H));
+  };
+  svg.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') activate(nearest(e, 24), e); });
+  svg.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { activate(null); } });
+  svg.addEventListener('click', e => {
+    const touch = e.pointerType ? e.pointerType !== 'mouse' : matchMedia('(pointer: coarse)').matches;
+    const q = nearest(e, touch ? 32 : 24);
+    if (!q) { activate(null); armed = null; return; }
+    // touch: the first tap brings the point forward; tapping it again opens the team
+    if (touch && armed !== q.id) { armed = q.id; activate(q, e); return; }
+    o.onClick?.(q.id);
+  });
+  svg.addEventListener('keydown', e => { const g = e.target.closest?.('.pt'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); o.onClick?.(g.dataset.id); } });
+  svg.addEventListener('focusin', e => { const g = e.target.closest?.('.pt'); if (g) activate(P.find(q => q.id === g.dataset.id), e); });
 }
 
 /* horizontal box plots: rows [{id, label, min, q1, median, q3, max, mean, n}] */
@@ -69,7 +104,7 @@ export function boxplots(el, rows, o = {}) {
     const P = v => (Math.max(0, v) / max) * 100;
     return `<button class="box-row" data-team="${esc(r.id)}" data-tip="${tip([`median ${fmt(r.median)}`, `Team ${r.label} · ${o.label}`, `Middle half ${fmt(r.q1)}–${fmt(r.q3)}`, `Range ${fmt(r.min)}–${fmt(r.max)} · average ${fmt(r.mean)}`, `${r.n} matches`])}">
       <span class="box-team">${esc(r.label)}</span>
-      <span class="box-track"><span class="box-whisk" style="left:${P(r.min)}%;width:${P(r.max) - P(r.min)}%"></span><span class="box-iqr" style="left:${P(r.q1)}%;width:${Math.max(0.6, P(r.q3) - P(r.q1))}%"></span><span class="box-med" style="left:${P(r.median)}%"></span></span>
+      <span class="box-track"><span class="box-whisk" style="left:${P(r.min)}%;width:${P(r.max) - P(r.min)}%"></span><span class="box-iqr" style="left:${P(r.q1)}%;width:${Math.max(0.6, P(r.q3) - P(r.q1))}%;${r.color ? `background:${r.color}` : ''}"></span><span class="box-med" style="left:${P(r.median)}%"></span></span>
       <span class="box-val">${fmt(r.median)}</span></button>`;
   }).join('')}</div><div class="box-axis"><span>0</span><span>${fmt(max / 2)}</span><span>${fmt(max)}</span></div>`;
 }
@@ -129,9 +164,54 @@ export function lines(el, series, o = {}) {
 
 /* horizontal bars as HTML rows: rows [{id,label,value,lo?,hi?,color?,tip?}] */
 export function hbars(el, rows, o = {}) {
-  const max = o.max ?? (Math.max(...rows.map(r => Math.max(r.value, r.hi ?? 0)), 0) || 1);
+  const max = o.max ?? (Math.max(...rows.map(r => Math.max(Number.isFinite(r.value) ? r.value : 0, Number.isFinite(r.hi) ? r.hi : 0)), 0) || 1);
   el.innerHTML = `<div class="rank">${rows.map((r, i) => `<button class="rank-row" ${r.id ? `data-team="${esc(r.id)}"` : ''} data-tip="${r.tip || tip([o.fmt ? o.fmt(r.value) : fmt(r.value), r.label])}">
     <span class="rank-n">${o.numbered === false ? '' : i + 1}</span><span class="rank-team">${r.key ? `<i class="key" style="background:${r.key}"></i>` : ''}${esc(r.label)}</span>
-    <span class="rank-track"><span class="rank-bar" style="width:${Math.max(0, (r.value / max) * 100)}%;${r.color ? `background:${r.color}` : ''}"></span>${Number.isFinite(r.lo) ? `<span class="rank-iqr" style="left:${(r.lo / max) * 100}%;width:${Math.max(0.4, ((r.hi - r.lo) / max) * 100)}%"></span>` : ''}</span>
+    <span class="rank-track"><span class="rank-bar" style="width:${Math.min(100, Math.max(0, (r.value / max) * 100))}%;${r.color ? `background:${r.color}` : ''}"></span>${Number.isFinite(r.lo) ? `<span class="rank-iqr" style="left:${(r.lo / max) * 100}%;width:${Math.max(0.4, ((r.hi - r.lo) / max) * 100)}%"></span>` : ''}</span>
     <span class="rank-val">${o.fmt ? o.fmt(r.value) : fmt(r.value)}</span></button>`).join('')}</div>`;
+}
+
+/* ---------- team colours (from frc-colors.com) ---------- */
+// Colours must stay visible on the near-black chart panel, so a dark colour falls
+// back to the team's secondary colour, or is lightened until it reads (≥3:1).
+const PANEL_L = 0.0031;
+let TEAM_COLORS = {}, USE_TEAM_COLORS = true;
+export function setTeamColors(map, enabled = true) { TEAM_COLORS = map || {}; USE_TEAM_COLORS = enabled; cache.clear(); }
+const hexRgb = h => { const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim()); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const lum = ([r, g, b]) => { const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+const contrast = rgb => (lum(rgb) + 0.05) / (PANEL_L + 0.05);
+const toHex = rgb => '#' + rgb.map(c => Math.round(c).toString(16).padStart(2, '0')).join('');
+function readable(rgb) {
+  let c = [...rgb];
+  for (let i = 0; i < 20 && contrast(c) < 3; i++) c = c.map(x => x + (255 - x) * 0.15);
+  return c;
+}
+const cache = new Map();
+// Returns [primary-ish, alternative] usable colours for a team, or null if unknown.
+export function teamColors(team) {
+  if (!USE_TEAM_COLORS) return null;
+  if (cache.has(team)) return cache.get(team);
+  const t = TEAM_COLORS[team] || TEAM_COLORS[Number(team)];
+  let out = null;
+  if (t) {
+    const p = hexRgb(t.p), s = hexRgb(t.s);
+    const ok = [p, s].filter(Boolean).filter(c => contrast(c) >= 3);
+    const first = ok[0] || (p ? readable(p) : s ? readable(s) : null);
+    const second = ok.find(c => c !== ok[0]) || (s ? readable(s) : first);
+    out = first ? [toHex(first), toHex(second || first)] : null;
+  }
+  cache.set(team, out);
+  return out;
+}
+export const teamColor = (team, fallback = 'var(--s1)') => teamColors(team)?.[0] || fallback;
+// Colours for a small set of teams shown together: avoid two that look alike.
+const dist = (a, b) => { const x = hexRgb(a), y = hexRgb(b); if (!x || !y) return 999; const rm = (x[0] + y[0]) / 2; return Math.sqrt((2 + rm / 256) * (x[0] - y[0]) ** 2 + 4 * (x[1] - y[1]) ** 2 + (2 + (255 - rm) / 256) * (x[2] - y[2]) ** 2); };
+export function distinctColors(teams) {
+  const used = [], out = {};
+  teams.forEach((t, i) => {
+    const opts = [...(teamColors(t) || []), `var(--s${i + 1})`];
+    const pick = opts.find(c => c.startsWith('var(') || used.every(u => dist(u, c) > 120)) || `var(--s${i + 1})`;
+    out[t] = pick; if (!pick.startsWith('var(')) used.push(pick);
+  });
+  return out;
 }

@@ -31,6 +31,8 @@ const S = {
   schedule: null,     // { event, fetched, matches: { "12": { R1: 254, ... } } }
   tba: null,          // event data from TBA/Statbotics (see tba.js)
   picklists: {},      // event name -> { tiers, picked, updated }
+  teamColors: {},     // team -> { p: primary hex, s: secondary hex } from frc-colors.com
+  useTeamColors: true,
   sort: null,         // entries table sort { code, dir }
 };
 
@@ -72,6 +74,8 @@ async function load() {
   S.schedule = await db.getMeta('schedule', null);
   S.tba = await db.getMeta('tba-data', null);
   S.picklists = await db.getMeta('picklists', {});
+  S.teamColors = await db.getMeta('team-colors', {});
+  S.useTeamColors = await db.getMeta('use-team-colors', true);
   setConfig(await db.getMeta('config', builtInConfig), false);
   S.records = await db.allRecords();
   refresh();
@@ -370,7 +374,7 @@ function renderSendInfo() {
 async function buildSend() {
   const { from, to } = selectedRange();
   const records = S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
-  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists } });
+  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists, teamColors: S.teamColors } });
   enc = new Encoder(bytes, +$('frame-size').value);
   seq = 0;
   sendBatch = { from, to, n: records.length, size: bytes.length };
@@ -479,6 +483,11 @@ async function adoptExtras(batch) {
   if (x.tba && (!S.tba || x.tba.event === S.tba.event || (x.tba.fetched || 0) > (S.tba.fetched || 0))) {
     const merged = mergeReceived(S.tba, x.tba);
     if (merged !== S.tba) { S.tba = merged; await db.setMeta('tba-data', S.tba); html += `<br><span class="note">Got ${esc(batch.name)}'s TBA data (${esc(x.tba.event)}).</span>`; }
+  }
+  if (x.teamColors) {
+    const before = Object.keys(S.teamColors).length;
+    S.teamColors = { ...x.teamColors, ...S.teamColors };
+    if (Object.keys(S.teamColors).length > before) await db.setMeta('team-colors', S.teamColors);
   }
   if (x.picklists) {
     let n = 0;
@@ -623,10 +632,32 @@ function describeSchedule() {
   $('sched-desc').textContent = n ? `${n} qualification matches for ${S.schedule.event || 'this event'}${S.schedule.fetched ? `, loaded ${fmtTime(S.schedule.fetched)}` : ''}. The scout form fills in teams from it, and the Data tab flags entries that don't match.` : $('sched-desc').textContent;
 }
 async function saveSchedule(sch) { S.schedule = sch; await db.setMeta('schedule', sch); describeSchedule(); refresh(); }
+// Team colours from frc-colors.com: the whole event in one request, plus any
+// scouted teams it didn't cover. Refreshed at most once a day (or on demand).
+async function colorSync(ev, force = false) {
+  if (!navigator.onLine) return;
+  const last = await db.getMeta('team-colors-fetched', 0);
+  const teams = [...new Set(S.view.current.map(f => String(f.heads[0].v[S.keys.team] ?? '').trim()).filter(t => /^\d+$/.test(t)))];
+  const missing = teams.filter(t => !S.teamColors[t]);
+  if (!force && Date.now() - last < 24 * 3600 * 1000 && !missing.length) return;
+  const take = json => { for (const [k, v] of Object.entries(json?.teams || {})) if (v?.colors) S.teamColors[k] = { p: v.colors.primaryHex, s: v.colors.secondaryHex, v: v.colors.verified }; };
+  try {
+    if (ev) { const r = await fetch(`https://api.frc-colors.com/v1/event/${encodeURIComponent(ev)}`); if (r.ok) take(await r.json()); }
+    const still = teams.filter(t => !S.teamColors[t]);
+    for (let i = 0; i < still.length; i += 60) {
+      const r = await fetch('https://api.frc-colors.com/v1/team?' + still.slice(i, i + 60).map(t => 'team=' + t).join('&'));
+      if (r.ok) take(await r.json());
+    }
+    await db.setMeta('team-colors', S.teamColors); await db.setMeta('team-colors-fetched', Date.now());
+    pushViews();
+  } catch { /* colours are optional */ }
+}
+
 // Refresh event data from TBA whenever online: on start, on reconnect, every 5 minutes, or on demand.
 let tbaBusy = false;
 async function tbaSync(force = false) {
   const { ev, key } = await db.getMeta('tba', {});
+  colorSync(ev, force);
   if (!ev || !key || tbaBusy || !navigator.onLine) return false;
   if (!force && S.tba?.event === ev && Date.now() - (S.tba.fetched || 0) < 4 * 60 * 1000) return false;
   tbaBusy = true;
@@ -688,7 +719,9 @@ $('erase').onclick = async () => {
   toast('This device has been erased.');
 };
 
+$('use-team-colors').onchange = async e => { S.useTeamColors = e.target.checked; await db.setMeta('use-team-colors', S.useTeamColors); pushViews(); };
 async function renderSetup() {
+  $('use-team-colors').checked = S.useTeamColors;
   $('dev-name').value = S.device.name;
   $('event-name').value = S.event;
   $('dev-id').textContent = S.device.id;
@@ -739,7 +772,7 @@ function pushViews() {
   if (currentTab !== 'data' || currentSub() === 'entries') return;
   const ev = S.eventFilter;
   const entries = [...S.view.current, ...S.view.conflicts].filter(f => ev === ALL || (f.heads[0].ev ?? '') === ev).map(f => f.heads[0].v);
-  setViewData({ entries, cols: S.cols, keys: S.keys, config: S.config, tba: S.tba, schedule: S.schedule, ourTeam: S.config.teamNumber, picklist: S.picklists[pickKey()], mode: $('an-mode').value });
+  setViewData({ entries, cols: S.cols, keys: S.keys, config: S.config, tba: S.tba, schedule: S.schedule, ourTeam: S.config.teamNumber, picklist: S.picklists[pickKey()], mode: $('an-mode').value, teamColors: S.teamColors, useTeamColors: S.useTeamColors });
 }
 const setHead = () => document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px');
 window.addEventListener('resize', setHead); setHead();

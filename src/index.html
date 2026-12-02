@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -123,8 +124,13 @@ tr.ours td,.ours{box-shadow:inset 3px 0 0 var(--accent)}
 #chart-plot{background:var(--panel);border-radius:12px;padding:6px}
 svg .refline{stroke:var(--tick);stroke-width:1;stroke-dasharray:3 4;opacity:.7}
 svg .axis-title{fill:var(--ink);font-size:12px;font-weight:600}
-svg .pt-label{fill:var(--ink);font-size:11px;font-weight:600;paint-order:stroke;stroke:var(--panel);stroke-width:3px}
-svg .pt{cursor:pointer}
+svg .pt-label{fill:var(--ink);font-size:9.5px;font-weight:500;opacity:.75;paint-order:stroke;stroke:var(--panel);stroke-width:3px;pointer-events:none;transition:font-size .12s,opacity .12s}
+svg .pt{cursor:pointer;outline:none}
+svg .pt.strong .pt-label{font-size:11px;font-weight:700;opacity:1}
+svg .pt:focus .pt-label,svg .pt.active .pt-label{font-size:15px;font-weight:800;opacity:1}
+svg .pt:focus .ring,svg .pt.active .ring{r:7}
+[data-nearest]{touch-action:manipulation}
+@media(prefers-reduced-motion:reduce){svg .pt-label{transition:none}}
 svg .band1{fill:#ffffff07}svg .band2{fill:#ffffff12}
 .boxes{display:grid;gap:2px}
 .box-row{display:grid;grid-template-columns:5em minmax(0,1fr) 3.5em;gap:8px;align-items:center;border:0;background:none;color:var(--ink);font:inherit;font-size:14px;padding:3px 4px;border-radius:6px;cursor:pointer;text-align:left}
@@ -181,7 +187,7 @@ h3{font-size:16px;margin:22px 0 8px}
 .chip{display:inline-flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 4px 4px 12px;font-weight:600}
 .chip-x{border:0;background:none;color:var(--mute);font-size:18px;width:32px;height:32px;border-radius:50%;cursor:pointer}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.tile{background:var(--panel);border-radius:12px;padding:14px;border-top:4px solid}
+.tile{background:var(--panel);border-radius:12px;padding:14px;border:0;border-top:4px solid;text-align:left;color:var(--ink);font:inherit;cursor:pointer;width:100%;display:block}
 .tile-team{font-size:28px;font-weight:700;line-height:1.1}
 .tile dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;margin:10px 0 0;font-size:14px}
 .tile dt{color:var(--mute)}.tile dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
@@ -386,6 +392,7 @@ tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
     <div style="display:grid;gap:20px">
       <div class="card">
         <h2>This device</h2>
+        <label class="check"><input type="checkbox" id="use-team-colors" checked> Show teams in their own colours in charts (from frc-colors.com)</label>
         <label>Device name (shown to other devices)<input type="text" id="dev-name" maxlength="40"></label>
         <label>Current event (new entries are filed under it)<input type="text" id="event-name" maxlength="40" placeholder="e.g. 2027 Week 1"></label>
         <dl class="kv"><dt>Device id</dt><dd id="dev-id"></dd><dt>Storage</dt><dd id="storage-state"></dd><dt>App version</dt><dd>Built __BUILD__ (Eastern)</dd></dl>

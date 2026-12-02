@@ -3,7 +3,7 @@
 // TBA data, and driven by the form config so it carries over to next season.
 import { teamStats, parseTimes } from './analysis.js';
 import { componentLabel } from './tba.js';
-import { esc, fmt, pct, tip, setupTooltip, scatter, boxplots, heatmap, histogram, lines, hbars, niceMax } from './charts.js';
+import { esc, fmt, pct, tip, setupTooltip, scatter, boxplots, heatmap, histogram, lines, hbars, niceMax, setTeamColors, teamColor as tcol, distinctColors } from './charts.js';
 
 const $ = id => document.getElementById(id);
 const HEADLINE = new Set(['counter', 'multi-counter', 'number', 'timer']);
@@ -117,6 +117,7 @@ export function go(sub, opts = {}) {
 
 export function setData(ctx) {
   C = ctx;
+  setTeamColors(ctx.teamColors, ctx.useTeamColors);
   ST = teamStats(ctx.entries, ctx.cols, ctx.keys, ctx.mode);
   BY = new Map(ST.teams.map(t => [t.team, t]));
   buildMetrics();
@@ -178,7 +179,7 @@ function percentile(m, team) {
   return vs.filter(x => (m.low ? x > v : x < v)).length / (vs.length - 1);
 }
 const defaultRank = () => (metric('epa:total') ? 'epa:total' : metric('tba:opr') ? 'tba:opr' : null) ?? (headlines().find(c => /tele/i.test(c.section)) ? 'n:' + headlines().find(c => /tele/i.test(c.section)).code : MET[0]?.id);
-const teamColor = (team, list) => `var(--s${list.indexOf(team) + 1})`;
+const teamColor = (team, list) => distinctColors(list)[team] || 'var(--s1)';
 
 /* ============ events ============ */
 function onClick(e) {
@@ -254,7 +255,7 @@ function renderTeams() {
       <div class="row">${[['scout', 'Scouting averages'], ['rate', 'How often'], ['tba', 'TBA & EPA'], ['copr', 'Component OPRs']].map(([k, l]) => `<label class="check"><input type="checkbox" id="tcol-${k}" ${V.tcols[k] ? 'checked' : ''}> ${l}</label>`).join('')}</div>
       <div class="table-wrap"><table id="teams-table"></table></div></div>`;
   const max = m.low ? Math.max(...rows.map(r => r.v)) : undefined;
-  hbars($('rank-chart'), shown.map(r => ({ id: r.t, label: r.t, value: m.low ? max - r.v + 1 : r.v, lo: m.spread ? r.s.q1 : NaN, hi: m.spread ? r.s.q3 : NaN, key: V.compare.includes(r.t) ? teamColor(r.t, V.compare) : null,
+  hbars($('rank-chart'), shown.map(r => ({ id: r.t, label: r.t, value: m.low ? max - r.v + 1 : r.v, lo: m.spread ? r.s.q1 : NaN, hi: m.spread ? r.s.q3 : NaN, color: tcol(r.t),
     tip: tip([mfmt(m, r.v), `Team ${r.t} · ${m.label}`, m.spread ? `Middle half: ${fmt(r.s.q1)}–${fmt(r.s.q3)}` : '', m.spread ? `${r.s.n} matches` : ''] ) })), { fmt: v => (m.low ? mfmt(m, max - v + 1) : mfmt(m, v)) });
   renderTeamsTable();
 }
@@ -330,7 +331,7 @@ function renderTeam() {
     const code = p.dataset.code, avg = ST.teams.map(x => x.num[code].mean).filter(Number.isFinite);
     const ev = avg.reduce((a, b) => a + b, 0) / (avg.length || 1);
     const pts = (s?.perMatch || []).map(m => ({ x: Number(m.match), y: m.v[code], label: `match ${m.match}` })).filter(q => Number.isFinite(q.x));
-    lines(p, [{ name: `Team ${t}`, color: 'var(--s1)', points: pts }, ...(pts.length ? [{ name: 'Event average', color: 'var(--tick)', dash: true, noDots: true, points: [{ x: Math.min(...pts.map(q => q.x)), y: ev }, { x: Math.max(...pts.map(q => q.x)), y: ev }] }] : [])], { height: 180 });
+    lines(p, [{ name: `Team ${t}`, color: tcol(t), points: pts }, ...(pts.length ? [{ name: 'Event average', color: 'var(--tick)', dash: true, noDots: true, points: [{ x: Math.min(...pts.map(q => q.x)), y: ev }, { x: Math.max(...pts.map(q => q.x)), y: ev }] }] : [])], { height: 180 });
   }
 }
 const pctText = (m, t) => { const p = m ? percentile(m, t) : NaN; return Number.isFinite(p) ? `better than ${Math.round(p * 100)}%` : ''; };
@@ -462,7 +463,7 @@ function compareBlocks(T, o = {}) {
   const page = o.page || 'compare', sb = id => showBlock(page, id);
   const M = { ...ST.metrics, select: ST.metrics.select.filter(c => !isHidden('s:' + c.code)), multi: ST.metrics.multi.filter(c => !isHidden('t:' + c.code)) };
   const ts = T.map(t => BY.get(t)).filter(Boolean);
-  const color = t => (T.length === 1 ? 'var(--s1)' : teamColor(t, T));
+  const cmap = distinctColors(T), color = t => cmap[t] || 'var(--s1)';
   const field = m => { const vs = allTeams().map(m.get).filter(Number.isFinite).sort((a, b) => a - b); return { max: vs.length ? (m.low ? vs[vs.length - 1] : vs[vs.length - 1]) : 1, median: vs.length ? vs[Math.floor(vs.length / 2)] : NaN }; };
   const tiles = o.noTiles || !sb('tiles') ? '' : `<div class="tiles">${T.map(t => { const s = BY.get(t), rk = C.tba?.rankings?.[t];
     return `<button class="tile" data-team="${esc(t)}" style="border-top-color:${color(t)}"><div class="tile-team">${esc(t)}</div><div class="note">${s ? `${s.matches} matches scouted` : 'not scouted'}${rk ? ` · rank ${rk.rank}` : ''}</div>
@@ -570,9 +571,9 @@ function renderCharts() {
     card.innerHTML = `<div class="row" style="justify-content:space-between"><h2>${esc(my?.label)} against ${esc(mx?.label)}</h2>
       <div class="row">${ps.length ? `<select id="ch-preset" aria-label="Preset"><option value="">Presets…</option>${ps.map(p => `<option value="${p.id}">${esc(p.label)}</option>`).join('')}</select>` : ''}
       <label>Across <select id="ch-x">${metricOptions(V.sx)}</select></label><label>Up <select id="ch-y">${metricOptions(V.sy)}</select></label></div></div>
-      <div id="chart-plot" class="plot"></div><p class="note">Lines mark the median team on each axis, so the top-right box holds teams above the middle on both. Tap a dot for that team's page.</p>`;
+      <div id="chart-plot" class="plot"></div><p class="note">Dashed lines mark the median team on each axis, so the top-right box holds teams above the middle on both. Hover or tap a dot to bring its number forward; click it (or tap it again) for that team's page.${C.useTeamColors ? ' Dots use each team’s colours from frc-colors.com.' : ''}</p>`;
     const minN = 2;
-    scatter($('chart-plot'), allTeams().filter(t => !(mx.spread || my.spread) || (BY.get(t)?.matches ?? 0) >= minN).map(t => ({ id: t, label: `Team ${t}`, short: t, x: mx.get(t), y: my.get(t), strong: V.compare.includes(t) || String(C.ourTeam) === t, color: String(C.ourTeam) === t ? 'var(--accent)' : 'var(--s1)' })),
+    scatter($('chart-plot'), allTeams().filter(t => !(mx.spread || my.spread) || (BY.get(t)?.matches ?? 0) >= minN).map(t => ({ id: t, label: `Team ${t}`, short: t, x: mx.get(t), y: my.get(t), strong: V.compare.includes(t) || String(C.ourTeam) === t, color: tcol(t) })),
       { xLabel: mx.label, yLabel: my.label, onClick: t => go('team', { team: t }) });
   } else if (V.chart === 'spread') {
     if (!metric(V.cm)?.spread) V.cm = MET.find(m => m.spread && /tele/i.test(m.group + m.label))?.id ?? MET.find(m => m.spread)?.id;
@@ -580,7 +581,7 @@ function renderCharts() {
     const rows = m ? allTeams().map(t => ({ t, s: m.spread(t) })).filter(r => (r.s?.n ?? 0) >= 3).sort((a, b) => b.s.median - a.s.median).slice(0, 30) : [];
     card.innerHTML = `<div class="row" style="justify-content:space-between"><h2>How consistent are the top teams?</h2><select id="ch-m" aria-label="Metric">${metricOptions(V.cm, x => Boolean(x.spread))}</select></div>
       <p class="note">Top 30 by median, teams with 3+ matches. Box: middle half of matches. Line: best to worst. Tick: median.</p><div id="chart-plot"></div>`;
-    boxplots($('chart-plot'), rows.map(r => ({ id: r.t, label: r.t, ...r.s })), { label: m?.label });
+    boxplots($('chart-plot'), rows.map(r => ({ id: r.t, label: r.t, color: tcol(r.t), ...r.s })), { label: m?.label });
   } else if (V.chart === 'heat') {
     const cols = MET.filter(m => m.col && HEADLINE.has(m.col.kind) || m.col?.kind === 'action-count' || m.col?.kind === 'range' || ['tba:opr', 'epa:total', 'tba:rank'].includes(m.id)).filter(m => (!m.col || used(m.col.code)) && allTeams().some(t => Number.isFinite(m.get(t)) && m.get(t) !== 0));
     const sortBy = metric(defaultRank());

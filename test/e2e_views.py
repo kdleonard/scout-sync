@@ -30,7 +30,7 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.on('console', lambda m: m.type == 'error' and 'favicon' not in m.text and errors.append('console: ' + m.text))
     pg.on('dialog', lambda d: d.accept())
-    pg.goto(URL + '#setup'); pg.wait_for_selector('#st-seq'); pg.wait_for_timeout(500)
+    pg.goto(URL + '#setup'); pg.wait_for_selector('#st-seq', state='attached'); pg.wait_for_timeout(500)
     pg.click('#hopper'); pg.wait_for_timeout(2500)
     pg.fill('#tba-event', '2026hop'); pg.fill('#tba-key', 'test-key'); pg.click('#tba-fetch'); pg.wait_for_timeout(2500)
     report['tba_status'] = pg.inner_text('#tba-status')

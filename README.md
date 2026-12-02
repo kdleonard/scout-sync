@@ -15,6 +15,8 @@ Offline-first FRC scouting data hub. It collects QRScout entries, keeps every co
   - **Compare** (teamcompare): up to three teams side by side, covering every metric against the field, outcomes, rates, component OPRs, tags and when they act.
   - **Picklist:** Tiers 1–5 and Do not pick, with drag-and-drop or tap-to-move and "picked" marks. The pool is sorted by any metric. The picklist travels with transfers.
   - **Charts:** scatter of any two metrics (with presets like the sheet's cOPR and scouted charts), consistency box plots, a strengths heatmap, distributions, event scoring trend, and a scouting check (how far apart double scouts were, by field and by scout).
+- **Team colours:** charts show each team in its own colours from [frc-colors.com](https://frc-colors.com), fetched for the whole event whenever the device is online and passed along in transfers. Colours too dark for the black background fall back to the team's other colour, or are lightened. Two teams with similar colours in a comparison get different ones. You can turn this off in Setup.
+- **Scatter plots:** every dot has a small team-number label. The dot nearest the pointer (or finger) grows and shows its numbers. Click it, or on a touchscreen tap it a second time, to open that team.
 - **Customize** (on every Data page): tick or untick what's shown. Sections apply to the page you're on, metrics apply to every Data page, and chart types apply to Charts. On Entries it picks the table's columns. Settings are saved on the device.
 - **Send / Receive:** move records between any two devices with one animated QR code (a full event takes about 7 seconds). **Since #** sends only what's new. A transfer also carries the sender's schedule, TBA data and picklist (adopted when newer), plus its form and event name (offered, not forced).
 - **Setup:** device name, current event, the form config (editor with checks, load from URL or file, download, reset), the match schedule, TBA event and API keys, import and backup, and test events. With TBA keys set, the device refreshes OPRs, component OPRs, rankings, results and the schedule (plus Statbotics EPA) whenever it's online, every few minutes.
@@ -52,4 +54,5 @@ python3 test/e2e_hub.py   # two-device sync test in headless Chrome (needs Playw
 python3 test/e2e_scout.py schedule.csv   # scout form, QR output, Hopper data, schedule checks
 python3 test/e2e_views.py tba-fixtures/  # Data pages, TBA sync, picklist, config editor
 TBA_KEY=... python3 test/e2e_custom.py  # live TBA sync and the Customize dialog (key is read from the environment)
+TBA_KEY=... python3 test/e2e_colors.py  # team colours, scatter labels, touch taps
 ```
