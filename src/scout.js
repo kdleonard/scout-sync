@@ -94,59 +94,65 @@ function saveDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(() => X
 
 function render() {
   const sections = [...new Set(fields.map(f => f.section))];
-  $('sc-form').innerHTML = sections.map(s => `<section class="sc-section"><h2>${esc(s)}</h2><div class="sc-grid">${fields.filter(f => f.section === s).map(fieldHTML).join('')}</div></section>`).join('');
+  $('sc-form').style.setProperty('--cols', Math.min(sections.length, 5));
+  $('sc-form').innerHTML = sections.map(s => `<section class="sc-card"><h2>${esc(s)}</h2>${fields.filter(f => f.section === s).map(fieldHTML).join('')}</section>`).join('');
   updateStatus(); renderMine();
 }
 
+// Compact, QRScout-style fields: a small label (description behind an info button), then the control.
 function fieldHTML(f) {
-  const v = V[f.code], id = 'sc-' + f.code, req = f.required ? ' <span class="req" aria-label="required">*</span>' : '';
-  const head = `<div class="sc-label">${esc(f.title)}${req}</div>${f.description ? `<div class="note">${esc(f.description)}</div>` : ''}`;
-  const wrap = (inner, wide) => `<div class="sc-field${wide ? ' wide' : ''}" data-code="${esc(f.code)}">${head}${inner}</div>`;
+  const v = V[f.code], code = esc(f.code);
+  const miss = f.required && (v === '' || v === null || v === undefined) ? ' missing' : '';
+  const info = f.description ? `<button type="button" class="sc-info" data-info aria-label="About ${esc(f.title)}">i</button>` : '';
+  const desc = f.description ? `<div class="sc-desc" hidden>${esc(f.description)}</div>` : '';
+  const label = `<div class="sc-l">${esc(f.title)}${f.required ? '<span class="req" aria-label="required">*</span>' : ''}${info}</div>${desc}`;
+  const wrap = inner => `<div class="sc-f${miss}" data-code="${code}">${label}${inner}</div>`;
   switch (f.type) {
-    case 'text': return wrap(`<input type="text" id="${id}" data-in="${esc(f.code)}" value="${esc(v)}" ${f.max ? `maxlength="${f.max}"` : ''} autocomplete="off">`, (f.max ?? 0) > 40);
-    case 'number': return wrap(`<input type="number" inputmode="decimal" id="${id}" data-in="${esc(f.code)}" value="${esc(v)}" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.max !== undefined ? `max="${f.max}"` : ''}>`);
+    case 'text': return wrap(`<input type="text" id="sc-${code}" data-in="${code}" value="${esc(v)}" ${f.max ? `maxlength="${f.max}"` : ''} autocomplete="off">`);
+    case 'number': return wrap(`<input type="number" inputmode="decimal" data-in="${code}" value="${esc(v)}" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.max !== undefined ? `max="${f.max}"` : ''}>`);
     case 'TBA-match-number': return wrap(stepper(f, v, 1));
     case 'counter': return wrap(stepper(f, v, f.step ?? 1));
-    case 'multi-counter': return wrap(`<div class="sc-big">${esc(v)}</div><div class="sc-row">${[-10, -5, -1].map(d => `<button type="button" class="sc-btn minus" data-step="${esc(f.code)}" data-d="${d}">${d}</button>`).join('')}${[1, 5, 10].map(d => `<button type="button" class="sc-btn plus" data-step="${esc(f.code)}" data-d="${d}">+${d}</button>`).join('')}</div>`, true);
-    case 'range': return wrap(`<div class="sc-range"><input type="range" id="${id}" data-in="${esc(f.code)}" min="${f.min ?? 0}" max="${f.max ?? 10}" step="${f.step ?? 1}" value="${esc(v)}"><output>${esc(v)}</output></div>`);
-    case 'boolean': return `<div class="sc-field" data-code="${esc(f.code)}"><button type="button" class="sc-toggle" data-toggle="${esc(f.code)}" aria-pressed="${v ? 'true' : 'false'}">${esc(f.title)}${req}</button></div>`;
+    case 'multi-counter': return wrap(`<div class="sc-mc">${[-10, -5, -1].map(d => `<button type="button" class="sc-b" data-step="${code}" data-d="${d}">${d}</button>`).join('')}<output>${esc(v)}</output>${[1, 5, 10].map(d => `<button type="button" class="sc-b plus" data-step="${code}" data-d="${d}">+${d}</button>`).join('')}</div>`);
+    case 'range': return wrap(`<div class="sc-range"><input type="range" data-in="${code}" min="${f.min ?? 0}" max="${f.max ?? 10}" step="${f.step ?? 1}" value="${esc(v)}" aria-label="${esc(f.title)}"><output>${esc(v)}</output></div>`);
+    case 'boolean': return `<div class="sc-f bool" data-code="${code}"><button type="button" class="sc-check" data-toggle="${code}" aria-pressed="${v ? 'true' : 'false'}"><span class="box" aria-hidden="true"></span>${esc(f.title)}</button></div>`;
     case 'select': {
       const ch = Object.entries(f.choices || {});
-      if (f.code === 'driverStation' || ch.length <= 8) return wrap(`<div class="sc-choices">${ch.map(([k, t]) => `<button type="button" class="sc-choice" data-pick="${esc(f.code)}" data-v="${esc(k)}" aria-pressed="${String(v) === k}">${esc(t)}</button>`).join('')}</div>`, ch.length > 4);
-      return wrap(`<select id="${id}" data-in="${esc(f.code)}"><option value=""></option>${ch.map(([k, t]) => `<option value="${esc(k)}" ${String(v) === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`);
+      if (ch.length <= 3) return wrap(`<div class="sc-seg">${ch.map(([k, t]) => `<button type="button" data-pick="${code}" data-v="${esc(k)}" aria-pressed="${String(v) === k}">${esc(t)}</button>`).join('')}</div>`);
+      return wrap(`<select data-in="${code}" aria-label="${esc(f.title)}"><option value="">${f.required ? 'Choose…' : '–'}</option>${ch.map(([k, t]) => `<option value="${esc(k)}" ${String(v) === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`);
     }
     case 'multi-select': case 'checkbox-select':
-      return wrap(`<div class="sc-choices">${Object.entries(f.choices || {}).map(([k, t]) => `<button type="button" class="sc-choice" data-multi="${esc(f.code)}" data-v="${esc(k)}" aria-pressed="${v.includes(k)}">${esc(t)}</button>`).join('')}</div>`, true);
+      return wrap(`<div class="sc-chips">${Object.entries(f.choices || {}).map(([k, t]) => `<button type="button" data-multi="${code}" data-v="${esc(k)}" aria-pressed="${v.includes(k)}">${esc(t)}</button>`).join('')}</div>`);
     case 'TBA-team-and-robot': {
       const opts = scheduleTeams();
-      return wrap(`<input type="number" inputmode="numeric" id="${id}" data-in="${esc(f.code)}" value="${esc(v)}" placeholder="Team number">${opts.length ? `<div class="sc-choices six">${opts.map(o => `<button type="button" class="sc-choice ${o.st[0] === 'R' ? 'red' : 'blue'}" data-team="${esc(f.code)}" data-v="${esc(o.team)}" data-st="${o.st}" aria-pressed="${String(v) === String(o.team)}">${o.st} · ${esc(o.team)}</button>`).join('')}</div>` : ''}`, Boolean(opts.length));
+      return wrap(`<input type="number" inputmode="numeric" data-in="${code}" value="${esc(v)}" placeholder="Team number" aria-label="${esc(f.title)}">${opts.length ? `<div class="sc-teams">${opts.map(o => `<button type="button" class="${o.st[0] === 'R' ? 'red' : 'blue'}" data-team="${code}" data-v="${esc(o.team)}" data-st="${o.st}" aria-pressed="${String(v) === String(o.team)}" title="${o.st}">${esc(o.team)}</button>`).join('')}</div>` : ''}`);
     }
-    case 'timer': return wrap(`<div class="sc-big" data-timer-display="${esc(f.code)}">0.00</div><div class="sc-row"><button type="button" class="sc-btn" data-timer="${esc(f.code)}">Start</button><button type="button" class="sc-btn" data-timer-undo="${esc(f.code)}" ${v.length ? '' : 'disabled'}>Undo</button></div><div class="note">${v.length ? `${v.length} recorded · average ${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2)} s` : 'Start, then stop to record a time.'}</div>`);
+    case 'timer': return wrap(`<div class="sc-timer"><output data-timer-display="${code}">0.00</output><button type="button" class="sc-b" data-timer="${code}">Start</button><button type="button" class="sc-b" data-timer-undo="${code}" ${v.length ? '' : 'disabled'}>Undo</button></div><div class="note">${v.length ? `${v.length} times · avg ${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2)} s` : ''}</div>`);
     case 'action-tracker': return actionHTML(f, v);
     case 'image': return '';
-    default: return wrap(`<input type="text" data-in="${esc(f.code)}" value="${esc(v)}">`);
+    default: return wrap(`<input type="text" data-in="${code}" value="${esc(v)}">`);
   }
 }
-const stepper = (f, v, step) => `<div class="sc-stepper"><button type="button" class="sc-btn minus" data-step="${esc(f.code)}" data-d="${-step}" aria-label="Minus ${step}">−${step === 1 ? '' : step}</button><input type="number" inputmode="numeric" data-in="${esc(f.code)}" value="${esc(v)}" aria-label="${esc(f.title)}"><button type="button" class="sc-btn plus" data-step="${esc(f.code)}" data-d="${step}" aria-label="Plus ${step}">+${step === 1 ? '' : step}</button></div>`;
+const stepper = (f, v, step) => `<div class="sc-step"><button type="button" class="sc-b" data-step="${esc(f.code)}" data-d="${-step}" aria-label="Minus ${step}">−${step === 1 ? '' : step}</button><input type="number" inputmode="numeric" data-in="${esc(f.code)}" value="${esc(v)}" aria-label="${esc(f.title)}"><button type="button" class="sc-b plus" data-step="${esc(f.code)}" data-d="${step}" aria-label="Plus ${step}">+${step === 1 ? '' : step}</button></div>`;
 
 function actionHTML(f, v) {
   const t = v.elapsed / 1000, stop = f.autoStopSeconds && v.elapsed >= f.autoStopSeconds * 1000;
   const counts = Object.fromEntries(f.actions.map(a => [a.code, v.log.filter(e => e.a === a.code).length]));
-  const recent = v.log.slice(-4).reverse().map(e => `${f.actions.find(a => a.code === e.a)?.label ?? e.a} @ ${e.t}s`).join(' · ');
-  return `<div class="sc-field wide sc-tracker" data-code="${esc(f.code)}">
-    <div class="sc-tracker-head"><div class="sc-label">${esc(f.title)}</div><div class="sc-clock" data-clock="${esc(f.code)}">${fmtClock(t)}</div>
-      <button type="button" class="sc-btn" data-run="${esc(f.code)}" ${stop ? 'disabled' : ''}>${v.running ? 'Stop' : 'Start'}</button>
-      <button type="button" class="sc-btn" data-undo="${esc(f.code)}" ${v.log.length ? '' : 'disabled'}>Undo</button></div>
-    <div class="sc-actions">${f.actions.map(a => `<button type="button" class="sc-action" data-act="${esc(f.code)}" data-a="${esc(a.code)}" ${stop ? 'disabled' : ''}><span>${esc(a.label)}</span><b>${counts[a.code]}</b></button>`).join('')}</div>
-    <div class="note">${f.mode === 'tap' ? 'Tap an action when it happens; the clock starts on the first tap.' : 'Hold an action button for as long as it lasts.'}${recent ? ` Latest: ${esc(recent)}` : ''}</div></div>`;
+  const last = v.log[v.log.length - 1];
+  const lastText = last ? `Last: ${f.actions.find(a => a.code === last.a)?.label ?? last.a} @ ${last.t}s` : (f.mode === 'tap' ? 'Tap when it happens' : 'Hold while it happens');
+  return `<div class="sc-f" data-code="${esc(f.code)}">
+    <div class="sc-l">${esc(f.title)}<span class="sc-clock" data-clock="${esc(f.code)}">${fmtClock(t)}</span></div>
+    <div class="sc-acts">${f.actions.map(a => `<button type="button" class="sc-act" data-act="${esc(f.code)}" data-a="${esc(a.code)}" ${stop ? 'disabled' : ''}><span>${esc(a.label)}</span><b>${counts[a.code]}</b></button>`).join('')}</div>
+    <div class="sc-trk-foot"><span class="note">${esc(lastText)}</span><button type="button" class="sc-b sm" data-run="${esc(f.code)}" ${stop ? 'disabled' : ''}>${v.running ? 'Pause' : 'Start'}</button><button type="button" class="sc-b sm" data-undo="${esc(f.code)}" ${v.log.length ? '' : 'disabled'}>Undo</button></div></div>`;
 }
 const fmtClock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 
 /* ---------- interaction ---------- */
 function setValue(code, val, rerender = true) {
   V[code] = val;
-  if (code === keyCode('station') || code === keyCode('match')) fillTeamFromSchedule();
-  if (rerender) render(); else updateStatus();
+  const linked = code === keyCode('station') || code === keyCode('match');
+  if (linked) fillTeamFromSchedule();
+  if (rerender) render();
+  else { updateStatus(); if (linked) refreshField(keyCode('team')); }
   if (committed) committed.dirty = true;
   saveDraft();
 }
@@ -158,15 +164,18 @@ function onInput(e) {
   if (f.type === 'range') e.target.nextElementSibling.textContent = val;
   setValue(code, val, false);
 }
-// After typing a match or team number, redraw so schedule buttons update.
-function onChange(e) {
-  const code = e.target.dataset.in; if (!code) return;
-  const f = fields.find(x => x.code === code);
-  if (f && (f.type === 'TBA-match-number' || code === keyCode('match') || f.type === 'TBA-team-and-robot')) render();
+// Redraw just one field (never the one being typed in), so taps elsewhere aren't lost.
+function refreshField(code) {
+  const f = fields.find(x => x.code === code); if (!f) return;
+  const el = $('sc-form').querySelector(`.sc-f[data-code="${CSS.escape(code)}"]`);
+  if (!el || el.contains(document.activeElement)) return;
+  el.outerHTML = fieldHTML(f);
 }
+function onChange() { /* values are already stored on input */ }
 function onClick(e) {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
+  if ('info' in d) { const desc = b.closest('.sc-f').querySelector('.sc-desc'); if (desc) desc.hidden = !desc.hidden; return; }
   if (d.step) { const f = fields.find(x => x.code === d.step); let n = (Number(V[d.step]) || 0) + Number(d.d); if (f.min !== undefined) n = Math.max(f.min, n); else n = Math.max(f.type === 'TBA-match-number' ? 1 : 0, n); if (f.max !== undefined) n = Math.min(f.max, n); setValue(d.step, n); }
   else if (d.toggle) setValue(d.toggle, !V[d.toggle]);
   else if (d.pick) setValue(d.pick, V[d.pick] === d.v && !fields.find(x => x.code === d.pick).required ? '' : d.v);
@@ -239,6 +248,7 @@ function fillTeamFromSchedule() {
 /* ---------- commit and QR ---------- */
 function updateStatus() {
   const miss = missing();
+  for (const el of $('sc-form').querySelectorAll('.sc-f[data-code]')) el.classList.toggle('missing', miss.some(f => f.code === el.dataset.code));
   $('sc-commit').disabled = miss.length > 0;
   $('sc-status').textContent = miss.length ? `Still needed: ${miss.map(f => f.title).join(', ')}` : 'Ready to commit.';
   const m = V[keyCode('match')], t = V[keyCode('team')];

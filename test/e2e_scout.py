@@ -71,17 +71,22 @@ with sync_playwright() as p:
     sc.click('#sched-paste >> xpath=ancestor::details/summary'); sc.fill('#sched-paste', SCHED); sc.click('#sched-apply'); sc.wait_for_timeout(500)
     sc.click('#tab-scout'); sc.wait_for_timeout(600)
     sc.screenshot(path=f'{W}/s1_form_empty.png')
+    for vp, name in [({'width': 1366, 'height': 768}, 'laptop_1366'), ({'width': 1920, 'height': 1080}, 'laptop_1080p')]:
+        sc.set_viewport_size(vp); sc.wait_for_timeout(300)
+        report[f'fits_{name}'] = sc.evaluate("() => { const f = document.getElementById('sc-form').getBoundingClientRect(); return {formBottom: Math.round(f.bottom + scrollY), viewport: innerHeight}; }")
+        sc.screenshot(path=f'{W}/s0_{name}.png')
+    sc.set_viewport_size({'width': 820, 'height': 1180}); sc.wait_for_timeout(300)
     report['scout_status_empty'] = sc.inner_text('#sc-status')
     sc.fill('#sc-scouter', 'KL')
-    sc.click('[data-pick="driverStation"][data-v="R2"]'); sc.wait_for_timeout(200)
+    sc.select_option('[data-in="driverStation"]', 'R2'); sc.wait_for_timeout(200)
     report['team_autofill_m1_R2'] = sc.input_value('[data-in="robot"]')
-    sc.click('[data-pick="startPos"][data-v="H"]')
+    sc.select_option('[data-in="startPos"]', 'H')
     for a in ['scoring', 'scoring', 'depot_collect']:
         sc.click(f'[data-act="autoActions"][data-a="{a}"]'); sc.wait_for_timeout(250)
     sc.click('[data-step="autoFuelScored"][data-d="5"]'); sc.click('[data-step="autoFuelScored"][data-d="5"]')
     for a in ['scoring', 'scoring', 'scoring', 'defense']:
         sc.click(f'[data-act="teleopActions"][data-a="{a}"]'); sc.wait_for_timeout(150)
-    sc.click('[data-pick="climbed"][data-v="L2"]')
+    sc.select_option('[data-in="climbed"]', 'L2')
     sc.click('[data-toggle="robotDefended"]')
     sc.click('[data-multi="tags"][data-v="Fast Intake"]'); sc.click('[data-multi="tags"][data-v="Good at passing"]')
     sc.fill('[data-in="co"]', 'tab\there, newline test')
@@ -108,7 +113,7 @@ with sync_playwright() as p:
     # next match: scouter + station preserved, match incremented, team from schedule
     sc.click('#sc-next'); sc.wait_for_timeout(400)
     report['next'] = {'scouter': sc.input_value('#sc-scouter'), 'match': sc.input_value('[data-in="matchNumber"]'), 'team': sc.input_value('[data-in="robot"]'),
-                      'station_pressed': sc.get_attribute('[data-pick="driverStation"][data-v="R2"]', 'aria-pressed'), 'auto_fuel_reset': sc.inner_text('[data-code="autoFuelScored"] input') if False else sc.input_value('[data-in="autoFuelScored"]')}
+                      'station': sc.input_value('[data-in="driverStation"]'), 'auto_fuel_reset': sc.inner_text('[data-code="autoFuelScored"] input') if False else sc.input_value('[data-in="autoFuelScored"]')}
     report['mine'] = sc.inner_text('#sc-mine')
     # reload: draft and data survive
     sc.fill('#sc-scouter', 'KL2'); sc.wait_for_timeout(500)
