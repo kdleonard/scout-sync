@@ -437,5 +437,51 @@
         }
       ]
     }
-  ]
+  ],
+  "scoutSync": {
+    "phases": [
+      {
+        "name": "Auto",
+        "field": "autoActions",
+        "from": 0,
+        "to": 20
+      },
+      {
+        "name": "Trans.",
+        "field": "teleopActions",
+        "from": 0,
+        "to": 10
+      },
+      {
+        "name": "Shift 1",
+        "field": "teleopActions",
+        "from": 10,
+        "to": 35
+      },
+      {
+        "name": "Shift 2",
+        "field": "teleopActions",
+        "from": 35,
+        "to": 60
+      },
+      {
+        "name": "Shift 3",
+        "field": "teleopActions",
+        "from": 60,
+        "to": 85
+      },
+      {
+        "name": "Shift 4",
+        "field": "teleopActions",
+        "from": 85,
+        "to": 110
+      },
+      {
+        "name": "Endgame",
+        "field": "teleopActions",
+        "from": 110,
+        "to": 140
+      }
+    ]
+  }
 }

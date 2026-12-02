@@ -38,29 +38,7 @@ with sync_playwright() as p:
     hub.fill('#search', '1787'); hub.wait_for_timeout(300)
     report['offsched_1787_title'] = hub.eval_on_selector('tr.offsched td:nth-child(2)', 'e => e.title') if hub.query_selector('tr.offsched') else None
     hub.fill('#search', '')
-    # analysis
-    hub.click('#tab-analysis'); hub.wait_for_timeout(1200)
-    report['an_summary'] = hub.inner_text('#an-summary')
-    report['rank_top3'] = [r.inner_text().replace('\n', ' ') for r in hub.query_selector_all('.rank-row')[:3]]
-    hub.screenshot(path=f'{W}/a1_analysis_top.png')
-    for t in ['3015', '1787', '6517']:
-        hub.fill('#an-team', t); hub.press('#an-team', 'Enter'); hub.wait_for_timeout(300)
-    hub.wait_for_timeout(600)
-    report['tiles'] = [t.inner_text().replace('\n', ' | ') for t in hub.query_selector_all('.tile')]
-    hub.eval_on_selector('#an-compare-card', 'e => e.scrollIntoView()'); hub.wait_for_timeout(300)
-    hub.screenshot(path=f'{W}/a2_compare.png')
-    hub.eval_on_selector('#an-compare h3:nth-of-type(2)', 'e => e.scrollIntoView()'); hub.wait_for_timeout(300)
-    hub.screenshot(path=f'{W}/a3_field.png')
-    tl = hub.query_selector('.timeline')
-    if tl: tl.scroll_into_view_if_needed(); hub.wait_for_timeout(300); hub.screenshot(path=f'{W}/a4_timeline.png')
-    # hover a rank bar -> tooltip
-    hub.eval_on_selector('#an-rank', 'e => e.scrollIntoView()'); hub.hover('.rank-row >> nth=0'); hub.wait_for_timeout(200)
-    report['tooltip'] = hub.inner_text('.viz-tip') if hub.is_visible('.viz-tip') else None
-    hub.screenshot(path=f'{W}/a5_tooltip.png')
-    # sort table by teleop fuel
-    hub.click('#an-table button[data-sort="teleFuelScored"]'); hub.wait_for_timeout(300)
-    report['table_first'] = hub.inner_text('#an-table tbody tr:first-child td:first-child')
-    hub.screenshot(path=f'{W}/a6_table.png', full_page=True)
+    # (the Data pages are covered by e2e_views.py)
     # hub sends its setup (config + schedule) - capture one frame is enough to test packing; full transfer tested elsewhere
     ctx.close()
 

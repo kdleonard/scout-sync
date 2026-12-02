@@ -9,7 +9,9 @@ import * as db from './db.js';
 import { sampleTSV } from './sample.js';
 import builtInConfig from './config/2026-6329.json';
 import { initScout, loadScout } from './scout.js';
-import { initAnalysis, renderAnalysis } from './analysis-ui.js';
+import { initViews, setData as setViewData, go as goSub, currentSub } from './views.js';
+import { fetchEventData, forTransfer, mergeReceived } from './tba.js';
+import { initConfigEditor, openConfigEditor, copyColumnNames } from './config-editor.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,6 +29,9 @@ const S = {
   sources: {},        // sender device id -> [[from,to],...] ranges received
   eventFilter: null,
   schedule: null,     // { event, fetched, matches: { "12": { R1: 254, ... } } }
+  tba: null,          // event data from TBA/Statbotics (see tba.js)
+  picklists: {},      // event name -> { tiers, picked, updated }
+  sort: null,         // entries table sort { code, dir }
 };
 
 function toast(msg, ms = 2600) {
@@ -65,6 +70,8 @@ async function load() {
   S.names = await db.getMeta('names', {});
   S.sources = await db.getMeta('sources', {});
   S.schedule = await db.getMeta('schedule', null);
+  S.tba = await db.getMeta('tba-data', null);
+  S.picklists = await db.getMeta('picklists', {});
   setConfig(await db.getMeta('config', builtInConfig), false);
   S.records = await db.allRecords();
   refresh();
@@ -75,7 +82,8 @@ function setConfig(config, save = true) {
   S.cols = columnsFromConfig(config);
   S.keys = keyColumns(S.cols);
   if (save) db.setMeta('config', config);
-  $('config-desc').textContent = `${config.page_title || config.title || 'Config'}${config.teamNumber ? ` (team ${config.teamNumber})` : ''}: ${S.cols.length} columns.`;
+  const desc = `${config.page_title || config.title || 'Config'}${config.teamNumber ? ` (team ${config.teamNumber})` : ''}: ${S.cols.length} columns.`;
+  $('config-desc').textContent = desc; $('sc-config-desc').textContent = desc;
 }
 
 async function store(records, via) {
@@ -171,7 +179,8 @@ function refresh() {
   renderTable();
   renderSendInfo();
   renderSources();
-  if (currentTab === 'analysis') showAnalysis();
+  $('tba-note').textContent = S.tba ? `TBA data for ${S.tba.event}, updated ${fmtTime(S.tba.fetched)}` : 'No TBA data yet. Add the event key and API key in Setup.';
+  if (currentTab === 'data') pushViews();
 }
 const colLabel = code => S.cols.find(c => c.code === code)?.label ?? code;
 
@@ -180,8 +189,16 @@ function visibleFamilies() {
   const k = S.keys;
   let fams = [...S.view.current, ...S.view.conflicts].filter(f => S.eventFilter === ALL || (f.heads[0].ev ?? '') === S.eventFilter);
   if (q) fams = fams.filter(f => [k.match, k.team, k.scouter, k.station].some(c => c && String(f.heads[0].v[c] ?? '').toLowerCase().includes(q)));
-  const num = x => { const n = parseFloat(x); return Number.isNaN(n) ? Infinity : n; };
-  fams.sort((a, b) => num(b.heads[0].v[k.match]) - num(a.heads[0].v[k.match]) || num(a.heads[0].v[k.team]) - num(b.heads[0].v[k.team]));
+  const sortCode = S.sort?.code ?? k.match, dir = S.sort?.dir ?? 1;
+  const val = x => { const n = parseFloat(x); return Number.isNaN(n) ? null : n; };
+  const cmp = (a, b) => {
+    const x = a.heads[0].v[sortCode], y = b.heads[0].v[sortCode], nx = val(x), ny = val(y);
+    if (nx !== null && ny !== null) return nx - ny;
+    if (nx !== null || ny !== null) return nx !== null ? -1 : 1;
+    return String(x ?? '').localeCompare(String(y ?? ''));
+  };
+  const blank = f => { const x = f.heads[0].v[sortCode]; return x === undefined || x === null || String(x).trim() === ''; };
+  fams.sort((a, b) => (blank(a) - blank(b)) || cmp(a, b) * dir || (val(a.heads[0].v[k.match]) ?? 1e9) - (val(b.heads[0].v[k.match]) ?? 1e9) || (val(a.heads[0].v[k.team]) ?? 0) - (val(b.heads[0].v[k.team]) ?? 0));
   return fams;
 }
 
@@ -204,7 +221,8 @@ function renderTable() {
   const rest = S.cols.map(c => c.code).filter(c => !lead.includes(c));
   const order = [...lead, ...rest];
   const isNum = c => S.cols.find(x => x.code === c)?.type === 'number';
-  $('table').tHead.innerHTML = `<tr>${order.map(c => `<th class="${isNum(c) ? 'num' : ''}">${esc(colLabel(c))}</th>`).join('')}</tr>`;
+  const sc = S.sort?.code ?? k.match, sd = S.sort?.dir ?? 1;
+  $('table').tHead.innerHTML = `<tr>${order.map(c => `<th class="${isNum(c) ? 'num' : ''}"><button class="sort" data-esort="${esc(c)}">${esc(colLabel(c))}${c === sc ? (sd > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}</tr>`;
   const limit = showAll ? fams.length : 300;
   $('table').tBodies[0].innerHTML = fams.slice(0, limit).map(f => {
     const h = f.heads[0];
@@ -222,7 +240,16 @@ function renderTable() {
   $('st-teams').textContent = new Set(all.map(f => f.heads[0].v[k.team]).filter(x => x !== '' && x != null)).size;
 }
 $('search').oninput = () => { showAll = false; renderTable(); };
-$('event-filter').onchange = e => { S.eventFilter = e.target.value; renderTable(); };
+$('table').tHead.onclick = e => {
+  const b = e.target.closest('[data-esort]'); if (!b) return;
+  const c = b.dataset.esort, cur = S.sort?.code ?? S.keys.match;
+  S.sort = { code: c, dir: cur === c ? -(S.sort?.dir ?? 1) : 1 };
+  try { localStorage.setItem('scout-sync-esort', JSON.stringify(S.sort)); } catch { /* optional */ }
+  renderTable();
+};
+try { S.sort = JSON.parse(localStorage.getItem('scout-sync-esort') || 'null'); } catch { /* optional */ }
+$('event-filter').onchange = e => { S.eventFilter = e.target.value; renderTable(); pushViews(); };
+$('an-mode').onchange = () => pushViews();
 $('table').tBodies[0].onclick = e => {
   const tr = e.target.closest('tr[data-fam]'); if (!tr) return;
   const f = S.view.families.get(tr.dataset.fam);
@@ -342,7 +369,7 @@ function renderSendInfo() {
 async function buildSend() {
   const { from, to } = selectedRange();
   const records = S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
-  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event } });
+  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists } });
   enc = new Encoder(bytes, +$('frame-size').value);
   seq = 0;
   sendBatch = { from, to, n: records.length, size: bytes.length };
@@ -448,6 +475,15 @@ async function adoptExtras(batch) {
     S.schedule = x.schedule; await db.setMeta('schedule', S.schedule);
     html += `<br><span class="note">Got ${esc(batch.name)}'s match schedule (${Object.keys(x.schedule.matches || {}).length} matches).</span>`;
   }
+  if (x.tba && (!S.tba || x.tba.event === S.tba.event || (x.tba.fetched || 0) > (S.tba.fetched || 0))) {
+    const merged = mergeReceived(S.tba, x.tba);
+    if (merged !== S.tba) { S.tba = merged; await db.setMeta('tba-data', S.tba); html += `<br><span class="note">Got ${esc(batch.name)}'s TBA data (${esc(x.tba.event)}).</span>`; }
+  }
+  if (x.picklists) {
+    let n = 0;
+    for (const [ev, p] of Object.entries(x.picklists)) if ((p?.updated || 0) > (S.picklists[ev]?.updated || 0)) { S.picklists[ev] = p; n++; }
+    if (n) { await db.setMeta('picklists', S.picklists); html += `<br><span class="note">Got ${esc(batch.name)}'s newer picklist.</span>`; }
+  }
   pendingOffer = {};
   if (x.config && JSON.stringify(columnsFromConfig(x.config).map(c => c.code)) !== JSON.stringify(S.cols.map(c => c.code))) {
     pendingOffer.config = x.config;
@@ -531,18 +567,28 @@ $('config-file').onchange = async e => {
   try {
     const c = JSON.parse(await f.text());
     if (!Array.isArray(c.sections)) throw new Error('no sections');
-    setConfig(c); refresh(); toast('Config loaded.');
+    setConfig(c); await loadScout(); refresh(); toast('Config loaded.');
   } catch { toast("That file isn't a QRScout config.json."); }
   e.target.value = '';
 };
-$('config-reset').onclick = () => { setConfig(builtInConfig); refresh(); toast('Using the built-in 2026 config.'); };
+$('config-reset').onclick = () => { if (!confirm('Switch this device to the built-in 2026 config?')) return; setConfig(builtInConfig); loadScout(); refresh(); toast('Using the built-in 2026 config.'); };
+$('config-edit').onclick = openConfigEditor;
+$('sc-config-edit').onclick = openConfigEditor;
+$('config-copycols').onclick = e => copyColumnNames(e.currentTarget);
+$('sc-config-copy').onclick = e => copyColumnNames(e.currentTarget);
+initConfigEditor({
+  getConfig: () => S.config, builtIn: builtInConfig,
+  columnNames: cfg => columnsFromConfig(cfg).map(c => c.label),
+  setConfig: async cfg => { setConfig(cfg); await loadScout(); refresh(); toast('Config saved on this device. It goes to other devices with the next transfer.'); },
+});
 
 async function importTable(text, ev, via) {
   const rows = parseTable(text);
   if (!rows.length) return 0;
   const labels = S.cols.map(c => c.label);
-  const first = rows[0].filter((x, i) => x === labels[i]).length;
-  const body = first >= Math.min(5, labels.length / 2) ? rows.slice(1) : rows;
+    // skip header rows, including ones pasted into the middle of a sheet
+  const isHeader = r => r.filter((x, i) => x === labels[i]).length >= Math.min(5, labels.length / 2);
+  const body = rows.filter(r => !isHeader(r));
   const recs = [];
   for (const r of body) {
     const v = {};
@@ -576,26 +622,35 @@ function describeSchedule() {
   $('sched-desc').textContent = n ? `${n} qualification matches for ${S.schedule.event || 'this event'}${S.schedule.fetched ? `, loaded ${fmtTime(S.schedule.fetched)}` : ''}. The scout form fills in teams from it, and the Data tab flags entries that don't match.` : $('sched-desc').textContent;
 }
 async function saveSchedule(sch) { S.schedule = sch; await db.setMeta('schedule', sch); describeSchedule(); refresh(); }
-$('tba-fetch').onclick = async () => {
-  const ev = $('tba-event').value.trim().toLowerCase(), key = $('tba-key').value.trim();
-  await db.setMeta('tba', { ev, key });
-  if (!ev || !key) { toast('Enter the event key and your TBA read API key.'); return; }
+// Refresh event data from TBA whenever online: on start, on reconnect, every 5 minutes, or on demand.
+let tbaBusy = false;
+async function tbaSync(force = false) {
+  const { ev, key } = await db.getMeta('tba', {});
+  if (!ev || !key || tbaBusy || !navigator.onLine) return false;
+  if (!force && S.tba?.event === ev && Date.now() - (S.tba.fetched || 0) < 4 * 60 * 1000) return false;
+  tbaBusy = true;
   try {
-    const r = await fetch(`https://www.thebluealliance.com/api/v3/event/${encodeURIComponent(ev)}/matches/simple`, { headers: { 'X-TBA-Auth-Key': key } });
-    if (!r.ok) throw new Error(r.status === 401 ? 'TBA rejected the API key' : r.status === 404 ? 'TBA has no event with that key' : `TBA answered ${r.status}`);
-    const matches = {};
-    for (const m of await r.json()) {
-      if (m.comp_level !== 'qm') continue;
-      const row = {};
-      m.alliances.red.team_keys.forEach((t, i) => (row['R' + (i + 1)] = Number(t.replace('frc', ''))));
-      m.alliances.blue.team_keys.forEach((t, i) => (row['B' + (i + 1)] = Number(t.replace('frc', ''))));
-      matches[m.match_number] = row;
-    }
-    if (!Object.keys(matches).length) throw new Error('The qualification schedule isn\'t out yet');
-    await saveSchedule({ event: ev, fetched: Date.now(), matches });
-    toast(`Loaded ${Object.keys(matches).length} matches.`);
-  } catch (e) { toast(`${e.message || 'Couldn\'t reach TBA'}. Are you online?`, 4000); }
+    const data = await fetchEventData(ev, key);
+    if (data.schedule && Object.keys(data.schedule.matches).length) { S.schedule = data.schedule; await db.setMeta('schedule', S.schedule); }
+    delete data.schedule;
+    S.tba = data; await db.setMeta('tba-data', S.tba);
+    $('tba-status').textContent = `Last refreshed ${fmtTime(data.fetched)}: ${Object.keys(data.oprs).length} OPRs, ${Object.keys(data.coprs).length} component OPRs, ${Object.keys(data.results).length} results, ${Object.keys(data.epa).length} EPAs.`;
+    describeSchedule(); refresh();
+    return true;
+  } catch (e) {
+    $('tba-status').textContent = `Couldn't refresh from TBA: ${e.message}.`;
+    if (force) toast(`${e.message}. Are you online?`, 4000);
+    return false;
+  } finally { tbaBusy = false; }
+}
+$('tba-fetch').onclick = async () => {
+  await db.setMeta('tba', { ev: $('tba-event').value.trim().toLowerCase(), key: $('tba-key').value.trim() });
+  if (!$('tba-event').value.trim() || !$('tba-key').value.trim()) { toast('Enter the event key and your TBA read API key.'); return; }
+  if (await tbaSync(true)) toast('Event data refreshed from TBA.');
 };
+for (const id of ['tba-event', 'tba-key']) $(id).addEventListener('change', () => db.setMeta('tba', { ev: $('tba-event').value.trim().toLowerCase(), key: $('tba-key').value.trim() }));
+window.addEventListener('online', () => tbaSync());
+setInterval(() => { if (document.visibilityState === 'visible') tbaSync(); }, 5 * 60 * 1000);
 $('sched-apply').onclick = async () => {
   const matches = {};
   for (const r of parseTable($('sched-paste').value)) {
@@ -649,13 +704,13 @@ async function renderSetup() {
 }
 
 /* ================= tabs and start ================= */
-const TABS = ['scout', 'data', 'analysis', 'send', 'receive', 'setup'];
+const TABS = ['scout', 'data', 'send', 'receive', 'setup'];
 let currentTab = 'data';
 function show(tab) {
   currentTab = tab;
   for (const t of TABS) { $('tab-' + t).setAttribute('aria-selected', t === tab); $('panel-' + t).hidden = t !== tab; }
   try { localStorage.setItem('scout-sync-tab', tab); } catch { /* optional */ }
-  if (tab === 'analysis') showAnalysis();
+  if (tab === 'data') goSub(currentSub(), { scroll: false });
   if (tab === 'scout') loadScout();
   if (tab !== 'receive') stopCamera();
   if (tab !== 'send') stopSend();
@@ -672,18 +727,17 @@ initScout({
   schedule: () => S.schedule,
   mine: () => { const replaced = new Set(S.records.flatMap(r => r.rep)); return S.records.filter(r => r.via === 'scout' && !replaced.has(r.id)).sort((a, b) => a.seq - b.seq); },
 });
-initAnalysis();
-function showAnalysis() {
-  const events = [...new Set(S.records.map(r => r.ev ?? ''))].sort();
-  const sel = $('an-event');
-  const cur = sel.value || S.eventFilter || ALL;
-  sel.innerHTML = [`<option value="${ALL}">All events</option>`, ...events.map(e => `<option value="${esc(e)}">${esc(e || '(no event)')}</option>`)].join('');
-  sel.value = [ALL, ...events].includes(cur) ? cur : ALL;
-  const ev = sel.value;
-  const entries = S.view.current.filter(f => ev === ALL || (f.heads[0].ev ?? '') === ev).map(f => f.heads[0].v);
-  renderAnalysis(entries, S.cols, S.keys);
+initViews({
+  onSub: sub => { if (sub === 'entries') renderTable(); else pushViews(); },
+  savePicklist: async p => { S.picklists[pickKey()] = p; await db.setMeta('picklists', S.picklists); pushViews(); },
+});
+const pickKey = () => (S.eventFilter && S.eventFilter !== ALL ? S.eventFilter : S.event || '');
+function pushViews() {
+  if (currentTab !== 'data' || currentSub() === 'entries') return;
+  const ev = S.eventFilter;
+  const entries = [...S.view.current, ...S.view.conflicts].filter(f => ev === ALL || (f.heads[0].ev ?? '') === ev).map(f => f.heads[0].v);
+  setViewData({ entries, cols: S.cols, keys: S.keys, config: S.config, tba: S.tba, schedule: S.schedule, ourTeam: S.config.teamNumber, picklist: S.picklists[pickKey()], mode: $('an-mode').value });
 }
-$('an-event').onchange = showAnalysis;
 const setHead = () => document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px');
 window.addEventListener('resize', setHead); setHead();
 
@@ -695,5 +749,6 @@ window.addEventListener('resize', setHead); setHead();
   let last = null; try { last = localStorage.getItem('scout-sync-tab'); } catch { /* optional */ }
   const want = location.hash.slice(1);
   show(TABS.includes(want) ? want : TABS.includes(last) ? last : 'data');
+  tbaSync();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

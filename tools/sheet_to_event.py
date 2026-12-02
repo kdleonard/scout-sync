@@ -26,6 +26,7 @@ with open(out, 'w', newline='') as f:
     for r in rows[1:]:
         r = list(r[:n]) + [None] * (n - len(r[:n]))
         if all(v in (None, '') for v in r): continue
+        if sum(1 for v, h in zip(r, header) if str(v).strip() == h) >= 5: continue  # a header row pasted into the data
         who = str(r[0] or '').strip()
         if who: r[0] = scouts.setdefault(who.lower(), f'Scout {len(scouts) + 1:02d}')
         r[header.index('Comments')] = None

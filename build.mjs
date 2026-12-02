@@ -23,7 +23,7 @@ copyFileSync('assets/events/2026-hopper.tsv', 'docs/events/2026-hopper.tsv');
 
 writeFileSync('docs/manifest.webmanifest', JSON.stringify({
   name: 'Scout Sync', short_name: 'Scout Sync', start_url: './', scope: './', display: 'standalone',
-  background_color: '#0b0b0b', theme_color: '#0b0b0b',
+  background_color: '#000000', theme_color: '#000000',
   icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png' }, { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }],
 }, null, 2));
 

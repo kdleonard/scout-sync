@@ -6,12 +6,19 @@ Offline-first FRC scouting data hub. It collects QRScout entries, keeps every co
 
 ## What it does
 
-- **Scout tab:** the scouting form, built from the same QRScout `config.json`. It works fully offline and has big touch targets for tablets. Supported inputs: counters, choice buttons, toggles, tags, action trackers (tap or hold) and timers. With a match schedule loaded it fills in the team from the match and driver station. **Commit** shows a QRScout-compatible code, so the hub's barcode scanner, or an old Google Sheet, reads it as before, and saves the entry on the device. If an entry is changed after committing, the new code ends with `~rep:<id>` so the hub files it as a correction rather than a second entry. **Next match** keeps scouter and station and moves the match number on by one.
-- **Analysis tab:** ranks teams by any number on the form (bar = average per match, line = middle half of matches), compares up to three teams side by side, and has a sortable all-teams table. The comparison covers per-match trends, every metric against the field, outcome breakdowns, how often things happen, tags, and a timeline of when actions happen in each phase. Double-scouted matches use the highest count by default (like the team's 2026 sheet), or the average.
-- **Data tab:** a barcode scanner (in keyboard mode) or the camera adds QRScout codes. Scanning the same code twice is ignored. The table shows the current version of every entry. Click a row to correct it or see its history. **Copy for Sheets/Excel** copies rows in Data Entry column order; **Download CSV** saves them.
-- **Send / Receive:** move records between any two devices with one animated QR code. A full event (about 1,500 entries) takes roughly 8 seconds. **Since #** sends only what's new, and the Receive screen tells you which number to ask for next time. Receive also reads single QRScout codes, so a phone can collect scans as well.
-- **Corrections:** any device can correct an entry. A correction is a new record that says which version it replaces, so syncing in any order gives every device the same result. If two devices correct the same entry without syncing in between, the entry is flagged ⚠ and someone picks the right version.
-- **Setup:** device name, current event, the QRScout `config.json` (the built-in one is team 6329's 2026 config), the match schedule (downloaded from The Blue Alliance with a read key, or pasted), CSV/TSV import, full backup and restore, and two test events: **real 2026 Hopper data** (team 6329's Championship scouting, comments removed, scouters anonymised) and a fake one. Every transfer also carries the sender's schedule (adopted if newer), plus its form and event name (offered, not forced), so only the hub needs to be set up online. With a schedule loaded, the Data tab flags entries whose team isn't in that match.
+- **Scout:** the scouting form, built from a QRScout `config.json`, laid out like QRScout (one column per section; the whole 2026 form fits a 1366×768 laptop, and the sections stack on phones). It works fully offline. **Commit** shows a QRScout-compatible code, so a barcode scanner or an old Google Sheet reads it unchanged. If an entry is changed after committing, the new code ends with `~rep:<id>` so the hub files it as a correction. With a schedule loaded it fills in the team from the match and station. **Edit config** and **Copy column names** sit at the bottom, as in QRScout.
+- **Data:** one section with sub-pages:
+  - **Entries:** every scanned or synced entry. Sortable by any column (match number by default). Click a row to correct it or see its history. Disagreements between devices are flagged ⚠, and entries that don't match the schedule are highlighted. Copy for Sheets/Excel, or download a CSV.
+  - **Teams:** rank teams by any metric (scouting averages, how often, OPR/DPR/CCWM, rank, EPA, component OPRs), plus a sortable all-teams table with column groups.
+  - **Team** (teamref): rank, OPR, EPA and percentiles, then every scheduled and scouted match (partners, opponents, result, scouted numbers, flags, tags). Also a per-match action timeline across the game's phases, per-match trends against the event average, outcomes, rates and tags.
+  - **Match** (matchref): both alliances with each robot's numbers, alliance predictions (scouted sums, OPR, EPA) compared with the actual result, what was scouted in that match, and the official score breakdown. Includes an "Our next match" button.
+  - **Compare** (teamcompare): up to three teams side by side, covering every metric against the field, outcomes, rates, component OPRs, tags and when they act.
+  - **Picklist:** Tiers 1–5 and Do not pick, with drag-and-drop or tap-to-move and "picked" marks. The pool is sorted by any metric. The picklist travels with transfers.
+  - **Charts:** scatter of any two metrics (with presets like the sheet's cOPR and scouted charts), consistency box plots, a strengths heatmap, distributions, event scoring trend, and a scouting check (how far apart double scouts were, by field and by scout).
+- **Send / Receive:** move records between any two devices with one animated QR code (a full event takes about 7 seconds). **Since #** sends only what's new. A transfer also carries the sender's schedule, TBA data and picklist (adopted when newer), plus its form and event name (offered, not forced).
+- **Setup:** device name, current event, the form config (editor with checks, load from URL or file, download, reset), the match schedule, TBA event and API keys, import and backup, and test events. With TBA keys set, the device refreshes OPRs, component OPRs, rankings, results and the schedule (plus Statbotics EPA) whenever it's online, every few minutes.
+
+Optional `scoutSync.phases` in the config names the game's phases for timelines, for example `{"name": "Shift 1", "field": "teleopActions", "from": 10, "to": 35}`. QRScout ignores this key.
 
 ## How it works
 
@@ -23,7 +30,10 @@ Offline-first FRC scouting data hub. It collects QRScout entries, keeps every co
 | `src/fountain.js`, `src/base45.js` | Fountain-coded animated QR. Frames can be caught in any order; any ~K of them rebuild the data. |
 | `src/qrscout.js` | Reads QRScout configs and scans. Column order matches QRScout's output and the Data Entry sheet. |
 | `src/scout.js` | The scout form. |
-| `src/analysis.js`, `src/analysis-ui.js` | Team statistics (driven by the config) and the Analysis tab's charts. |
+| `src/analysis.js` | Team statistics, driven by the config. |
+| `src/views.js`, `src/charts.js` | The Data sub-pages and the chart helpers they share. |
+| `src/tba.js` | TBA and Statbotics fetching, and merging what transfers bring. |
+| `src/config-editor.js` | The config editor and its checks. |
 | `src/hub.js`, `src/index.html` | The app. |
 | `tools/sheet_to_event.py` | Turns a Data Entry sheet into a publishable event file (removes comments, anonymises scouters). |
 | `src/transfer-test.*` | The original transfer prototype, at `/transfer-test.html`. |
@@ -38,5 +48,6 @@ npm test            # unit tests
 npm run build       # writes docs/ (served by GitHub Pages)
 python3 -m http.server 8766 -d docs &
 python3 test/e2e_hub.py   # two-device sync test in headless Chrome (needs Playwright + ffmpeg)
-python3 test/e2e_scout.py schedule.csv   # scout form, QR output, Hopper data and Analysis tab
+python3 test/e2e_scout.py schedule.csv   # scout form, QR output, Hopper data, schedule checks
+python3 test/e2e_views.py tba-fixtures/  # Data pages, TBA sync, picklist, config editor
 ```

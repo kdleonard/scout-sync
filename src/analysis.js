@@ -78,13 +78,14 @@ export function teamStats(entries, cols, keys, mode = 'max') {
   }
   const teams = [];
   for (const [team, matches] of byTeam) {
-    const tms = [...matches].map(([match, es]) => ({ match, ...combine(es, M, mode) }))
+    const tms = [...matches].map(([match, es]) => ({ match, raw: es, ...combine(es, M, mode) }))
       .sort((a, b) => (num(a.match) || 1e9) - (num(b.match) || 1e9));
     const s = { team, matches: tms.length, entries: [...matches.values()].reduce((n, es) => n + es.length, 0), perMatch: tms, num: {}, bool: {}, select: {}, multi: {}, times: {} };
     for (const c of M.numeric) {
       const xs = tms.map(m => m.v[c.code]).filter(Number.isFinite), sorted = [...xs].sort((a, b) => a - b);
       s.num[c.code] = { n: xs.length, mean: xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN, min: sorted[0] ?? NaN, max: sorted[sorted.length - 1] ?? NaN,
-        q1: quantile(sorted, 0.25), median: quantile(sorted, 0.5), q3: quantile(sorted, 0.75) };
+        q1: quantile(sorted, 0.25), median: quantile(sorted, 0.5), q3: quantile(sorted, 0.75),
+        sd: xs.length > 1 ? Math.sqrt(xs.reduce((a, x) => a + (x - xs.reduce((p, q) => p + q, 0) / xs.length) ** 2, 0) / (xs.length - 1)) : 0 };
     }
     for (const c of M.boolean) {
       const xs = tms.map(m => m.v[c.code]).filter(Number.isFinite);
