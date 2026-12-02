@@ -12,7 +12,7 @@ import { initScout, loadScout } from './scout.js';
 import { initViews, setData as setViewData, go as goSub, currentSub, openCustomize, initCustomize, hiddenColumns } from './views.js';
 import { fetchEventData, forTransfer, mergeReceived } from './tba.js';
 import { initConfigEditor, openConfigEditor, copyColumnNames } from './config-editor.js';
-import { cloudSync, cloudCall } from './cloud.js';
+import { cloudSync, cloudCall, cloudHere } from './cloud.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,7 +33,8 @@ const S = {
   tba: null,          // event data from TBA/Statbotics (see tba.js)
   picklists: {},      // event name -> { tiers, picked, updated }
   teamColors: {},     // team -> { p: primary hex, s: secondary hex } from frc-colors.com
-  cloud: null,        // { url, key } of the team Google Sheet
+  cloud: null,        // { url, key } of the team cloud (Cloudflare Worker)
+  cloudHere: false,   // the app is being served by the Worker, so the cloud is at /api/sync
   useTeamColors: true,
   sort: null,         // entries table sort { code, dir }
 };
@@ -378,7 +379,7 @@ function renderSendInfo() {
 async function buildSend() {
   const { from, to } = selectedRange();
   const records = S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
-  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists, teamColors: S.teamColors, cloud: S.cloud?.url ? S.cloud : undefined } });
+  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists, teamColors: S.teamColors, cloud: S.cloud?.key ? { url: S.cloud.url || (S.cloudHere ? location.origin + '/api/sync' : ''), key: S.cloud.key } : undefined } });
   enc = new Encoder(bytes, +$('frame-size').value);
   seq = 0;
   sendBatch = { from, to, n: records.length, size: bytes.length };
@@ -488,8 +489,8 @@ async function adoptExtras(batch) {
     const merged = mergeReceived(S.tba, x.tba);
     if (merged !== S.tba) { S.tba = merged; await db.setMeta('tba-data', S.tba); html += `<br><span class="note">Got ${esc(batch.name)}'s TBA data (${esc(x.tba.event)}).</span>`; }
   }
-  if (x.cloud?.url && !S.cloud?.url) {
-    S.cloud = x.cloud; await db.setMeta('cloud', S.cloud);
+  if (x.cloud?.key && !S.cloud?.key) {
+    S.cloud = { key: x.cloud.key, url: S.cloudHere && x.cloud.url === location.origin + '/api/sync' ? '' : x.cloud.url }; await db.setMeta('cloud', S.cloud);
     html += `<br><span class="note">Got ${esc(batch.name)}'s cloud settings. This device will sync with the team sheet whenever it's online.</span>`;
     setTimeout(() => cloudRun(), 1000);
   }
@@ -625,6 +626,7 @@ $('import-file').onchange = async e => {
       const b = JSON.parse(text);
       if (!Array.isArray(b.records)) throw new Error();
       const added = await store(b.records.map(portable), 'restore');
+      if (b.picklists) { for (const [ev, p] of Object.entries(b.picklists)) if (p && (p.updated || 0) > (S.picklists[ev]?.updated || 0)) S.picklists[ev] = p; await db.setMeta('picklists', S.picklists); }
       toast(`Restored ${added.length.toLocaleString()} new records (${(b.records.length - added.length).toLocaleString()} already here).`);
     } else {
       const n = await importTable(text, S.event, 'import');
@@ -662,7 +664,7 @@ async function colorSync(ev, force = false) {
   } catch { /* colours are optional */ }
 }
 
-/* ---------- cloud (team Google Sheet) ---------- */
+/* ---------- cloud (Cloudflare Worker + D1) ---------- */
 let cloudBusy = false, cloudTimer = null;
 function setCloudState(kind, text) {
   $('cloud-status').textContent = text;
@@ -672,15 +674,16 @@ function setCloudState(kind, text) {
   dot.title = text;
 }
 function soonCloudSync() { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudRun(), 15000); }
+const cloudUrl = () => S.cloud?.url || (S.cloudHere ? location.origin + '/api/sync' : '');
 async function cloudRun(manual = false) {
-  if (!S.cloud?.url || !S.cloud?.key) { if (manual) setCloudState('bad', 'Enter the web app URL and team password first.'); return; }
+  if (!cloudUrl() || !S.cloud?.key) { if (manual) setCloudState('bad', cloudUrl() ? 'Enter the team password first.' : 'Enter the cloud address and team password first.'); return; }
   if (cloudBusy) return;
   if (!navigator.onLine) { setCloudState('warn', 'Offline. Will sync when this device is back online.'); return; }
   cloudBusy = true;
   setCloudState('', 'Syncing…');
   try {
     const res = await cloudSync({
-      url: S.cloud.url, key: S.cloud.key, deviceId: S.device.id,
+      url: cloudUrl(), key: S.cloud.key, deviceId: S.device.id, config: S.config,
       records: () => S.records,
       pushedSeq: await db.getMeta('cloud-pushed', 0), pulledSeq: await db.getMeta('cloud-pulled', 0),
       columns: S.cols.map(c => ({ code: c.code, label: c.label })),
@@ -695,19 +698,74 @@ async function cloudRun(manual = false) {
     setCloudState('ok', `Synced at ${when}: sent ${res.pushed}, received ${res.pulled}.`);
     await db.setMeta('cloud-last', Date.now());
     if (manual) toast(`Cloud sync done: sent ${res.pushed} new, received ${res.pulled} new.`);
+    if (currentTab === 'setup') renderCloudEvents();
   } catch (e) {
     setCloudState('bad', `Couldn't sync: ${e.message.replace(/\.$/, '')}.`);
     if (manual) toast(`Cloud sync failed: ${e.message.replace(/\.$/, '')}.`, 5000);
   } finally { cloudBusy = false; }
 }
 async function saveCloudSettings() {
-  const url = $('cloud-url').value.trim(), key = $('cloud-key').value.trim();
+  const typed = $('cloud-url').value.trim(), key = $('cloud-key').value.trim();
+  const url = S.cloudHere && typed === location.origin + '/api/sync' ? '' : typed; // blank = "this site"
   const changed = url !== (S.cloud?.url || '');
   S.cloud = url || key ? { url, key } : null;
   await db.setMeta('cloud', S.cloud);
   if (changed) { await db.setMeta('cloud-pushed', 0); await db.setMeta('cloud-pulled', 0); } // a different sheet: send and fetch everything
 }
 $('cloud-sync').onclick = async () => { await saveCloudSettings(); cloudRun(true); };
+const apiBase = () => cloudUrl().replace(/\/api\/sync$/, '');
+async function renderCloudEvents() {
+  const box = $('cloud-events');
+  updateFormula();
+  if (!cloudUrl() || !S.cloud?.key || !navigator.onLine) { box.innerHTML = ''; return; }
+  try {
+    const { events } = await cloudCall(cloudUrl(), { action: 'events', key: S.cloud.key });
+    box.innerHTML = events.length ? `<h3 style="margin-top:8px">In the cloud</h3>${events.map(e => `<div class="cloud-ev"><div><b>${esc(e.ev || '(no event)')}</b><div class="note">${e.n.toLocaleString()} records · last ${esc(fmtTime(e.last))}</div></div>
+      <div class="row"><button class="ghost sm" data-archive="${esc(e.ev)}">Archive</button><button class="ghost sm" data-csv="${esc(e.ev)}">CSV</button><button class="ghost sm danger" data-clear="${esc(e.ev)}">Clear…</button></div></div>`).join('')}
+      <div class="row" style="margin-top:6px"><button class="ghost sm" data-archive="">Archive everything</button></div>
+      <p class="note">Archive downloads a backup file that Setup → Import loads back into any copy of the site. Clear removes an event from the cloud only. Devices keep their copies.</p>` : '<p class="note">The cloud is empty.</p>';
+  } catch (e) { box.innerHTML = `<p class="note">Couldn't list the cloud's events: ${esc(e.message)}.</p>`; }
+}
+function updateFormula() {
+  const ev = S.eventFilter && S.eventFilter !== ALL ? S.eventFilter : S.event;
+  $('cloud-formula').value = cloudUrl() && S.cloud?.key ? `=IMPORTDATA("${apiBase()}/api/export.csv?key=${encodeURIComponent(S.cloud.key)}${ev ? `&event=${encodeURIComponent(ev)}` : ''}")` : 'Set the team password first.';
+}
+$('cloud-formula-copy').onclick = async () => { try { await navigator.clipboard.writeText($('cloud-formula').value); toast('Formula copied.'); } catch { $('cloud-formula').select(); } };
+$('cloud-events').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const key = encodeURIComponent(S.cloud.key);
+  if (b.dataset.archive !== undefined) {
+    const ev = b.dataset.archive;
+    try {
+      const r = await fetch(`${apiBase()}/api/archive.json?key=${key}${ev ? `&event=${encodeURIComponent(ev)}` : ''}`, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`the cloud answered ${r.status}`);
+      download(`scout-sync-archive-${fileSafe(ev || 'all-events')}-${new Date().toLocaleDateString('en-CA')}.json`, await r.text(), 'application/json');
+    } catch (err) { toast(`Couldn't download: ${err.message}.`); }
+  } else if (b.dataset.csv !== undefined) {
+    try {
+      const r = await fetch(`${apiBase()}/api/export.csv?key=${key}&event=${encodeURIComponent(b.dataset.csv)}`, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`the cloud answered ${r.status}`);
+      download(`${fileSafe(b.dataset.csv || 'entries')}.csv`, '\ufeff' + await r.text(), 'text/csv');
+    } catch (err) { toast(`Couldn't download: ${err.message}.`); }
+  } else if (b.dataset.clear !== undefined) {
+    const ev = b.dataset.clear;
+    const typed = prompt(`This removes "${ev || '(no event)'}" from the cloud for everyone. Devices keep their own copies, and nothing is re-sent unless a device is erased or pointed at a new cloud.\n\nDownload the archive first. To confirm, type the event name:`);
+    if (typed === null) return;
+    if (typed.trim() !== ev) { toast("The name didn't match, so nothing was cleared."); return; }
+    try { const r = await cloudCall(cloudUrl(), { action: 'clear', key: S.cloud.key, event: ev }); toast(`Cleared ${r.deleted.toLocaleString()} records from the cloud.`); renderCloudEvents(); }
+    catch (err) { toast(`Couldn't clear: ${err.message}.`); }
+  }
+});
+$('cloud-setkey').onclick = async () => {
+  const k = $('cloud-newkey').value.trim();
+  if (k.length < 6) { toast('Use at least 6 characters.'); return; }
+  try {
+    await cloudCall(cloudUrl(), { action: 'setkey', key: S.cloud?.key, newKey: k });
+    S.cloud = { ...(S.cloud || {}), key: k }; await db.setMeta('cloud', S.cloud);
+    $('cloud-key').value = k; $('cloud-newkey').value = ''; updateFormula();
+    toast('Team password changed. Other devices need the new one.');
+  } catch (err) { toast(`Couldn't change it: ${err.message}.`); }
+};
 for (const id of ['cloud-url', 'cloud-key']) $(id).addEventListener('change', saveCloudSettings);
 window.addEventListener('online', () => cloudRun());
 setInterval(() => { if (document.visibilityState === 'visible') cloudRun(); }, 2 * 60 * 1000);
@@ -782,7 +840,10 @@ $('erase').onclick = async () => {
 $('use-team-colors').onchange = async e => { S.useTeamColors = e.target.checked; await db.setMeta('use-team-colors', S.useTeamColors); pushViews(); };
 async function renderSetup() {
   $('use-team-colors').checked = S.useTeamColors;
-  $('cloud-url').value = S.cloud?.url || ''; $('cloud-key').value = S.cloud?.key || '';
+  $('cloud-url').value = S.cloud?.url || (S.cloudHere ? location.origin + '/api/sync' : ''); $('cloud-key').value = S.cloud?.key || '';
+  $('cloud-url-note').textContent = S.cloudHere ? 'This site has its own cloud, so this is filled in automatically.' : 'Only needed when this copy of the app is opened from somewhere other than the team’s Cloudflare site.';
+  $('cloud-server-box').open = !S.cloudHere && !S.cloud?.url;
+  renderCloudEvents();
   $('dev-name').value = S.device.name;
   $('event-name').value = S.event;
   $('dev-id').textContent = S.device.id;
@@ -847,6 +908,8 @@ window.addEventListener('resize', setHead); setHead();
   const want = location.hash.slice(1);
   show(TABS.includes(want) ? want : TABS.includes(last) ? last : 'data');
   tbaSync();
-  if (S.cloud?.url) { setCloudState('', 'Waiting to sync…'); const last = await db.getMeta('cloud-last', 0); if (last) setCloudState('ok', `Last synced ${fmtTime(last)}.`); cloudRun(); }
+  S.cloudHere = await cloudHere();
+  if (currentTab === 'setup') renderSetup();
+  if (cloudUrl() && S.cloud?.key) { setCloudState('', 'Waiting to sync…'); const last = await db.getMeta('cloud-last', 0); if (last) setCloudState('ok', `Last synced ${fmtTime(last)}.`); cloudRun(); }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

@@ -17,6 +17,7 @@
     "zxing-wasm": "^2.2.4"
   },
   "devDependencies": {
-    "pngjs": "^7.0.0"
+    "pngjs": "^7.0.0",
+    "wrangler": "^4.170.0"
   }
 }

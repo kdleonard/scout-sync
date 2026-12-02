@@ -21,6 +21,10 @@ for (const f of ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png']) if
 mkdirSync('docs/events', { recursive: true });
 copyFileSync('assets/events/2026-hopper.tsv', 'docs/events/2026-hopper.tsv');
 
+// On a plain static copy of the site (GitHub Pages), /api/ping is this file and
+// says "no cloud here". On Cloudflare the Worker answers /api/* before the files.
+mkdirSync('docs/api', { recursive: true });
+writeFileSync('docs/api/ping', JSON.stringify({ ok: true, app: 'none' }));
 writeFileSync('docs/manifest.webmanifest', JSON.stringify({
   name: 'Scout Sync', short_name: 'Scout Sync', start_url: './', scope: './', display: 'standalone',
   background_color: '#000000', theme_color: '#000000',
@@ -35,5 +39,5 @@ writeFileSync('docs/sw.js', `// Caches the app so it opens with no signal. Onlin
 const C='scout-sync-${version}';
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(${JSON.stringify(files)})))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n!==C).map(n=>caches.delete(n)))).then(()=>self.clients.claim())));
-self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(fetch(e.request,{cache:'no-cache'}).then(r=>{if(r.ok){const cl=r.clone();caches.open(C).then(c=>c.put(e.request,cl))}return r}).catch(()=>caches.match(e.request,{ignoreSearch:true}).then(r=>r||caches.match('./index.html'))))});
+self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).pathname.includes('/api/'))return;e.respondWith(fetch(e.request,{cache:'no-cache'}).then(r=>{if(r.ok){const cl=r.clone();caches.open(C).then(c=>c.put(e.request,cl))}return r}).catch(()=>caches.match(e.request,{ignoreSearch:true}).then(r=>r||caches.match('./index.html'))))});
 `);

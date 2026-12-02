@@ -167,8 +167,8 @@ i.key.hc{width:18px;height:12px}
 .cust-actions{grid-column:1/-1;display:flex;gap:6px}
 button.ghost.sm{min-height:30px;font-size:13px;padding:0 10px}
 .cust-group .check{font-size:14px}
-.steps{margin:8px 0;padding-left:20px;display:grid;gap:6px;font-size:14px}
-.steps a{color:var(--accent)}
+.cloud-ev{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.cloud-ev b{font-size:15px}.cloud-ev .row{gap:6px}
 #cloud-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:8px;vertical-align:2px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;z-index:20;max-width:92vw}
@@ -414,20 +414,22 @@ tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
     </div>
     <div style="display:grid;gap:20px">
       <div class="card" id="cloud-card">
-        <h2>Cloud (team Google Sheet)</h2>
-        <p class="note">Any device with internet pushes the entries it has to the team sheet and pulls everything else. The sheet's Data Entry tab stays up to date for your formulas.</p>
-        <label>Sheet web app URL<input type="url" id="cloud-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
-        <label>Team password<input type="text" id="cloud-key" autocomplete="off" autocapitalize="off"></label>
+        <h2>Cloud</h2>
+        <p class="note">Any device with internet sends the entries it has to the team's cloud and gets everyone else's: when the app opens, when it reconnects, every 2 minutes and shortly after new entries.</p>
+        <label>Team password<input type="text" id="cloud-key" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <details id="cloud-server-box"><summary style="cursor:pointer">Cloud address</summary>
+          <label style="margin-top:8px">Address<input type="url" id="cloud-url" placeholder="https://your-scout-site/api/sync" autocomplete="off"></label>
+          <p class="note" id="cloud-url-note">Filled in automatically when the app is opened from the team's Cloudflare site.</p>
+        </details>
         <div class="row"><button class="act mint" id="cloud-sync">Sync now</button><span class="note" id="cloud-status">Not set up.</span></div>
-        <details><summary style="cursor:pointer">How to set up the sheet (once, about 10 minutes)</summary>
-          <ol class="steps">
-            <li>Open the team Google Sheet (a copy of your scouting sheet works), then <b>Extensions → Apps Script</b>. <b>The script keeps the sheet's Data Entry tab filled with the app's entries, replacing what's there.</b> If that tab has rows the app doesn't, import them here first (File → Download → CSV of that tab, then Import below).</li>
-            <li>Replace everything in <code>Code.gs</code> with <a href="https://github.com/kdleonard/scout-sync/blob/main/apps-script/Code.gs" target="_blank" rel="noopener">this script</a>, and save.</li>
-            <li>Reload the sheet. In the new <b>Scout Sync</b> menu, choose <b>Set team password</b>.</li>
-            <li>In Apps Script: <b>Deploy → New deployment → Web app</b>. Execute as <b>Me</b>, access <b>Anyone</b>. Deploy, allow access, and copy the web app URL.</li>
-            <li>Paste the URL and password here and press <b>Sync now</b>. Other devices get these settings with the next QR transfer.</li>
-          </ol>
-          <p class="note">"Anyone" only means the app can reach the script without a Google login. Nothing is read or written without the team password.</p>
+        <div id="cloud-events"></div>
+        <details><summary style="cursor:pointer">Pull entries into a Google Sheet</summary>
+          <p class="note" style="margin-top:8px">Put this formula in cell A1 of an empty tab (for example a fresh Data Entry tab). Google refreshes it about once an hour; edit and re-enter the cell to refresh sooner.</p>
+          <div class="row"><input type="text" id="cloud-formula" readonly style="flex:1 1 300px;font-family:ui-monospace,Consolas,monospace;font-size:13px"><button class="ghost" id="cloud-formula-copy">Copy</button></div>
+        </details>
+        <details><summary style="cursor:pointer">Change the team password</summary>
+          <div class="row" style="margin-top:8px"><input type="text" id="cloud-newkey" placeholder="New password (6+ characters)" autocomplete="off" style="flex:1 1 220px"><button class="ghost" id="cloud-setkey">Change</button></div>
+          <p class="note">Every device then needs the new password. Type it on one device and the next QR transfer passes it on.</p>
         </details>
       </div>
       <div class="card">
