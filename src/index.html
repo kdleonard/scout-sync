@@ -89,20 +89,145 @@ legend{font-weight:700;padding:0 6px}
 .diff dt{color:var(--mute)}.diff dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 dl.kv{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;font-size:15px}
 dl.kv dt{color:var(--mute)}dl.kv dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:600px){header{padding:8px 12px;gap:6px}h1{font-size:17px}nav{margin-left:0;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}nav button{flex:none;padding:8px 12px;min-height:40px}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;z-index:20;max-width:92vw}
+/* ---- charts: palette slots from the data-viz reference palette (validated light + dark) ---- */
+:root{--s1:#257de0;--s2:#f47230;--s3:#00b894;--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;--grid:light-dark(#ececec,#2a2a2a);--tick:light-dark(#8a8a8a,#8a8a8a)}
+@media(prefers-color-scheme:dark){:root:where(:not([data-theme=light])){--s1:#338ced;--s2:#e76624;--s3:#00a888;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}}
+:root[data-theme=dark]{--s1:#338ced;--s2:#e76624;--s3:#00a888;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}
+.viz-tip{position:fixed;z-index:30;pointer-events:none;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;box-shadow:0 6px 20px #0003;max-width:280px}
+.viz-tip b{font-size:16px;display:block}.viz-tip div{color:var(--mute)}
+h3{font-size:16px;margin:22px 0 8px}
+.key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}.key.line{height:3px;width:14px;border-radius:2px;vertical-align:3px}
+.rank{display:grid;gap:2px}
+.rank-row{display:grid;grid-template-columns:2.2em 5.5em minmax(0,1fr) 4em;align-items:center;gap:8px;border:0;background:none;color:var(--ink);font:inherit;font-size:14px;padding:3px 4px;border-radius:6px;cursor:pointer;text-align:left;min-height:28px}
+.rank-row:hover,.rank-row:focus-visible{background:var(--card)}
+.rank-row.picked .rank-team{font-weight:700}
+.rank-n{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.rank-track{position:relative;height:18px}
+.rank-bar{position:absolute;left:0;top:3px;height:12px;background:var(--s1);border-radius:0 4px 4px 0}
+.rank-iqr{position:absolute;top:8px;height:2px;background:var(--ink);opacity:.55}
+.rank-val{text-align:right;font-variant-numeric:tabular-nums}
+.chip{display:inline-flex;align-items:center;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px 4px 4px 12px;font-weight:600}
+.chip-x{border:0;background:none;color:var(--mute);font-size:18px;width:32px;height:32px;border-radius:50%;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tile{background:var(--bg);border-radius:12px;padding:14px;border-top:4px solid}
+.tile-team{font-size:28px;font-weight:700;line-height:1.1}
+.tile dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;margin:10px 0 0;font-size:14px}
+.tile dt{color:var(--mute)}.tile dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.multiples{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.mini{margin:0;background:var(--bg);border-radius:12px;padding:10px}
+.mini figcaption{font-size:14px;font-weight:600;margin-bottom:4px}
+.mini-plot svg{display:block;width:100%;height:auto}
+svg .grid{stroke:var(--grid);stroke-width:1}
+svg .axis{fill:var(--mute);font-size:11px}
+svg .ring{stroke:var(--bg);stroke-width:2}
+svg .tl-team{fill:var(--ink);font-size:13px;font-weight:700}
+.cmp,.outcomes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px 24px}
+.cmp-metric,.outcome{display:grid;gap:3px}
+.cmp-label{font-size:13px;font-weight:600}
+.cmp-row,.seg-row{display:grid;grid-template-columns:4.5em minmax(0,1fr) 3.5em;align-items:center;gap:8px;font-size:13px}
+.seg-row{grid-template-columns:4.5em minmax(0,1fr)}
+.cmp-team{font-variant-numeric:tabular-nums;color:var(--mute)}
+.cmp-track{position:relative;height:12px;background:var(--grid);border-radius:0 4px 4px 0}
+.cmp-bar{position:absolute;left:0;top:0;bottom:0;border-radius:0 4px 4px 0}
+.cmp-med{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);opacity:.5}
+.cmp-val{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.seg{display:flex;gap:2px;height:14px}
+.seg-part{border-radius:3px;min-width:3px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mute);margin-top:2px}
+.tagcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.tag{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:3px 10px;margin:0 6px 6px 0;font-size:13px}
+.timeline{margin:0 0 12px}.timeline figcaption{font-weight:600;font-size:14px;margin-bottom:4px}
+.timeline svg{display:block;width:100%;max-width:820px;height:auto;margin-bottom:6px}
+button.sort{border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer;padding:0}
+#an-table tbody tr{cursor:pointer}
+tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
+/* ---- scout form ---- */
+.sc-top{position:sticky;top:var(--head,67px);z-index:4;background:var(--bg);padding:8px 0;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+#sc-title{font-size:20px;font-weight:700}
+.sc-section{margin:18px 0}
+.sc-section h2{font-size:20px;margin-bottom:10px}
+.sc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.sc-field{background:var(--card);border-radius:14px;padding:14px;display:grid;gap:8px;align-content:start}
+.sc-field.wide{grid-column:1/-1}
+.sc-label{font-weight:700;font-size:16px}
+.req{color:#c0262d}
+.sc-stepper{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;gap:8px}
+.sc-stepper input{text-align:center;font-size:22px;font-weight:700}
+.sc-btn{min-height:52px;min-width:52px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:18px;font-weight:700;cursor:pointer;touch-action:manipulation}
+.sc-btn.plus{background:var(--mint);color:var(--mint-ink);border-color:transparent}
+.sc-btn:disabled{opacity:.4}
+.sc-row{display:flex;flex-wrap:wrap;gap:8px}.sc-row .sc-btn{flex:1}
+.sc-big{font-size:34px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+.sc-range{display:grid;grid-template-columns:minmax(0,1fr) 2.5em;align-items:center;gap:10px}.sc-range output{font-size:22px;font-weight:700;text-align:center}
+.sc-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.sc-choices.six{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sc-choice{min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px;font-weight:600;cursor:pointer;padding:6px 8px;touch-action:manipulation}
+.sc-choice[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.sc-choice.red{border-left:5px solid #d93a3a}.sc-choice.blue{border-left:5px solid #2f6fdb}
+.sc-toggle{width:100%;min-height:64px;border-radius:14px;border:2px solid var(--line);background:var(--bg);color:var(--ink);font-size:17px;font-weight:700;cursor:pointer;touch-action:manipulation}
+.sc-toggle[aria-pressed=true]{background:var(--mint);color:var(--mint-ink);border-color:#2e9b5f}
+.sc-field:has(.sc-toggle){padding:0;background:none}
+.sc-tracker-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.sc-tracker-head .sc-label{flex:1 1 auto}
+.sc-clock{font:700 26px ui-monospace,Consolas,monospace}
+.sc-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.sc-action{min-height:84px;border-radius:14px;border:0;background:var(--ink);color:var(--bg);font-size:16px;font-weight:700;display:grid;place-items:center;gap:2px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.sc-action b{font-size:24px}
+.sc-action:active,.sc-action.held{background:#2e9b5f}
+.sc-action:disabled{opacity:.4}
+#sc-qr-dialog .dlg-body{justify-items:center;text-align:center}
+#sc-qr{max-width:100%;height:auto;image-rendering:pixelated;background:#fff;border-radius:10px}
 </style>
 </head>
 <body>
 <header>
   <h1>Scout Sync <small id="dev-label"></small></h1>
   <nav role="tablist">
+    <button role="tab" id="tab-scout" aria-selected="false">Scout</button>
     <button role="tab" id="tab-data" aria-selected="true">Data<span class="badge" id="conf-badge" hidden></span></button>
+    <button role="tab" id="tab-analysis" aria-selected="false">Analysis</button>
     <button role="tab" id="tab-send" aria-selected="false">Send</button>
     <button role="tab" id="tab-receive" aria-selected="false">Receive</button>
     <button role="tab" id="tab-setup" aria-selected="false">Setup</button>
   </nav>
 </header>
 <main>
+  <section id="panel-scout" hidden>
+    <div class="sc-top">
+      <div><div id="sc-title">Team · match</div><div class="note" id="sc-status"></div></div>
+      <div class="row"><button class="ghost" id="sc-reset">Clear</button><button class="act mint" id="sc-commit" style="min-height:52px;padding:0 26px;font-size:17px">Commit</button></div>
+    </div>
+    <div id="sc-form"></div>
+    <div class="card" style="margin-top:18px"><h2>Show a code again</h2><p class="note">If the hub missed a scan, open the entry and let them scan it again.</p><div class="row" id="sc-mine"></div></div>
+  </section>
+
+  <section id="panel-analysis" hidden style="display:grid;gap:18px">
+    <div class="row" style="align-items:end">
+      <label style="flex:0 1 260px">Event<select id="an-event"></select></label>
+      <label style="flex:0 1 300px">Double-scouted matches use<select id="an-mode"><option value="max">The highest count (like your sheet)</option><option value="mean">The average of the scouts</option></select></label>
+      <p class="note" id="an-summary" style="flex:1 1 200px"></p>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h2>Rank teams</h2><div class="row"><label style="flex:0 1 300px"><span class="sr">Metric</span><select id="an-metric" aria-label="Metric to rank by"></select></label><label style="flex:0 1 190px"><span class="sr">Minimum matches</span><select id="an-min" aria-label="Minimum matches"><option value="1">Any number of matches</option><option value="2">2+ matches</option><option value="3" selected>3+ matches</option><option value="5">5+ matches</option></select></label></div></div>
+      <div id="an-rank"></div>
+    </div>
+    <div class="card" id="an-compare-card">
+      <div class="row" style="justify-content:space-between;align-items:center"><h2>Compare up to three teams</h2>
+        <form id="an-add" class="row"><input type="text" inputmode="numeric" id="an-team" list="an-teams-list" placeholder="Team number" style="width:150px" aria-label="Add a team"><button class="act">Add</button></form></div>
+      <datalist id="an-teams-list"></datalist>
+      <div class="row" id="an-picked"></div><p class="note" id="an-team-msg"></p>
+      <div id="an-compare"></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h2>All teams</h2><button class="ghost" id="an-copy">Copy table</button></div>
+      <p class="note">Averages per match. Tap a column to sort, or a row to compare that team.</p>
+      <div class="table-wrap"><table id="an-table"></table></div>
+    </div>
+  </section>
+
   <section id="panel-data" style="display:grid;gap:14px">
     <div id="scan-status">Ready. Scan a QRScout code with the barcode scanner, or paste one below.</div>
     <div class="row" style="justify-content:space-between;align-items:end">
@@ -198,13 +323,27 @@ dl.kv dt{color:var(--mute)}dl.kv dd{margin:0;overflow-wrap:anywhere}
     </div>
     <div style="display:grid;gap:20px">
       <div class="card">
+        <h2>Match schedule</h2>
+        <p class="note" id="sched-desc">No schedule loaded. With one, the scout form fills in the team from the match and driver station, and the Data tab flags entries whose team isn't in that match.</p>
+        <div class="row">
+          <label style="flex:1 1 160px">TBA event key<input type="text" id="tba-event" placeholder="e.g. 2026hop" autocomplete="off"></label>
+          <label style="flex:1 1 220px">TBA read API key<input type="text" id="tba-key" placeholder="from thebluealliance.com/account" autocomplete="off"></label>
+        </div>
+        <div class="row"><button class="ghost" id="tba-fetch">Download qualification schedule</button></div>
+        <details><summary style="cursor:pointer">Or paste a schedule</summary>
+          <div style="display:grid;gap:8px;margin-top:8px"><textarea id="sched-paste" placeholder="One match per line: match, R1, R2, R3, B1, B2, B3"></textarea><div><button class="ghost" id="sched-apply">Use pasted schedule</button></div></div>
+        </details>
+        <p class="note">The schedule travels to other devices with every transfer, so only the hub needs to download it.</p>
+      </div>
+      <div class="card">
         <h2>Import and backup</h2>
         <div class="row">
           <label class="ghost">Import CSV/TSV or backup<input type="file" id="import-file" accept=".csv,.tsv,.txt,.json"></label>
           <button class="ghost" id="backup">Download full backup</button>
         </div>
         <p class="note">Importing a CSV/TSV works like scanning each row, so rows already here are skipped. A backup holds every version and correction, and can be restored on any device.</p>
-        <button class="ghost" id="sample" style="justify-self:start">Add fake sample event (for testing)</button>
+        <div class="row"><button class="ghost" id="hopper">Load real 2026 Hopper data</button><button class="ghost" id="sample">Add fake sample event</button></div>
+        <p class="note">The Hopper data is team 6329's scouting from the 2026 Championship, with comments removed and scouters anonymised. Use it to try the Analysis tab.</p>
       </div>
       <div class="card">
         <h2>Erase this device</h2>
@@ -233,6 +372,11 @@ dl.kv dt{color:var(--mute)}dl.kv dd{margin:0;overflow-wrap:anywhere}
   </form>
 </dialog>
 
+<dialog id="sc-qr-dialog">
+  <div class="dlg-head"><h2 id="sc-qr-title">Entry</h2></div>
+  <div class="dlg-body"><canvas id="sc-qr" width="300" height="300" aria-label="QR code for this entry"></canvas><p class="note" id="sc-qr-text" style="overflow-wrap:anywhere"></p><p class="note">Saved on this device. Have the hub scan it, or sync later.</p></div>
+  <div class="dlg-foot"><button type="button" class="ghost" id="sc-edit">Back to the form</button><button type="button" class="act mint" id="sc-next">Next match</button></div>
+</dialog>
 <div class="toast" id="toast" hidden></div>
 <script>/*APP*/</script>
 </body>

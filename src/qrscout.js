@@ -8,19 +8,25 @@ export function columnsFromConfig(config) {
     for (const f of section.fields ?? []) {
       if (f.type === 'action-tracker') {
         for (const a of f.actions ?? []) {
-          cols.push({ code: `${f.code}_${a.code}_count`, label: `${a.label} in ${f.title} (count)`, type: 'number', section: section.name });
-          cols.push({ code: `${f.code}_${a.code}_times`, label: `${a.label} in ${f.title} (timestamps)`, type: 'text', section: section.name });
+          const base = { section: section.name, field: f.code, action: a.code, actionLabel: a.label, duration: f.timerDuration ?? f.autoStopSeconds, hold: f.mode !== 'tap' };
+          cols.push({ ...base, code: `${f.code}_${a.code}_count`, label: `${a.label} in ${f.title} (count)`, short: `${section.name} ${a.label.toLowerCase()}`, type: 'number', kind: 'action-count' });
+          cols.push({ ...base, code: `${f.code}_${a.code}_times`, label: `${a.label} in ${f.title} (timestamps)`, short: `${section.name} ${a.label.toLowerCase()} times`, type: 'text', kind: 'action-times' });
         }
       } else {
         cols.push({
-          code: f.code, label: f.title, section: section.name,
-          type: { counter: 'number', number: 'number', range: 'number', 'TBA-match-number': 'number', 'TBA-team-and-robot': 'number',
-            boolean: 'boolean', select: 'select', 'multi-select': 'multi', text: 'text' }[f.type] ?? 'text',
-          choices: f.choices, min: f.min, max: f.max,
+          code: f.code, label: f.title, section: section.name, kind: f.type,
+          type: { counter: 'number', 'multi-counter': 'number', number: 'number', range: 'number', timer: 'number', 'TBA-match-number': 'number', 'TBA-team-and-robot': 'number',
+            boolean: 'boolean', select: 'select', 'multi-select': 'multi', 'checkbox-select': 'multi', text: 'text', image: 'text' }[f.type] ?? 'text',
+          choices: f.choices, min: f.min, max: f.max, step: f.step,
         });
       }
     }
   }
+  // Short labels for charts: drop question marks, and prefix the section when two fields share a title.
+  const dup = new Set(cols.filter((c, i) => cols.findIndex(x => x.label === c.label) !== i).map(c => c.label));
+  const sec = name => (/^autonomous$/i.test(name) ? 'Auto' : name);
+  for (const c of cols) if (c.short) c.short = c.short.replace(/^Autonomous\b/, 'Auto');
+  for (const c of cols) if (!c.short) c.short = (dup.has(c.label) ? `${sec(c.section)} ${c.label.toLowerCase()}` : c.label).replace(/\?$/, '');
   return cols;
 }
 

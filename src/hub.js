@@ -8,6 +8,8 @@ import { columnsFromConfig, keyColumns, parseScan, looksLikeScan, toRows, toTSV,
 import * as db from './db.js';
 import { sampleTSV } from './sample.js';
 import builtInConfig from './config/2026-6329.json';
+import { initScout, loadScout } from './scout.js';
+import { initAnalysis, renderAnalysis } from './analysis-ui.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -24,6 +26,7 @@ const S = {
   names: {},          // device id -> name, learned from transfers
   sources: {},        // sender device id -> [[from,to],...] ranges received
   eventFilter: null,
+  schedule: null,     // { event, fetched, matches: { "12": { R1: 254, ... } } }
 };
 
 function toast(msg, ms = 2600) {
@@ -61,6 +64,7 @@ async function load() {
   S.event = await db.getMeta('event', '');
   S.names = await db.getMeta('names', {});
   S.sources = await db.getMeta('sources', {});
+  S.schedule = await db.getMeta('schedule', null);
   setConfig(await db.getMeta('config', builtInConfig), false);
   S.records = await db.allRecords();
   refresh();
@@ -85,10 +89,14 @@ const seqMax = () => S.records.reduce((m, r) => Math.max(m, r.seq || 0), 0);
 
 /* ================= scanning QRScout codes ================= */
 async function ingestScan(raw, via = 'scan') {
-  const text = raw.replace(/\r?\n$/, '');
+  let text = raw.replace(/\r?\n$/, '');
   if (!looksLikeScan(text)) return { kind: 'bad', msg: "That doesn't look like a QRScout code." };
+  // A scout who changed an entry after committing it adds "~rep:<id of the old version>".
+  let rep = [];
+  const m = text.match(/\t~rep:([a-z0-9]+)$/);
+  if (m) { rep = [m[1]]; text = text.slice(0, m.index); }
   const { values, problem } = parseScan(text, S.cols);
-  const rec = makeRecord({ id: await contentId(text), dev: S.device.id, ev: S.event, v: values });
+  const rec = makeRecord({ id: await contentId(text), dev: S.device.id, ev: S.event, v: values, rep });
   const added = await store([rec], via);
   const label = entryLabel(values);
   if (!added.length) return { kind: 'dup', msg: `Already have ${label}.` };
@@ -163,6 +171,7 @@ function refresh() {
   renderTable();
   renderSendInfo();
   renderSources();
+  if (currentTab === 'analysis') showAnalysis();
 }
 const colLabel = code => S.cols.find(c => c.code === code)?.label ?? code;
 
@@ -174,6 +183,17 @@ function visibleFamilies() {
   const num = x => { const n = parseFloat(x); return Number.isNaN(n) ? Infinity : n; };
   fams.sort((a, b) => num(b.heads[0].v[k.match]) - num(a.heads[0].v[k.match]) || num(a.heads[0].v[k.team]) - num(b.heads[0].v[k.team]));
   return fams;
+}
+
+// With a schedule loaded: is this team actually in this match (and at this station)?
+function offSchedule(v) {
+  const m = S.schedule?.matches?.[String(v[S.keys.match] ?? '').trim()];
+  if (!m) return '';
+  const team = String(v[S.keys.team] ?? '').trim(), st = String(v[S.keys.station] ?? '').trim();
+  const teams = Object.values(m).map(String);
+  if (!teams.includes(team)) return `Team ${team} isn't in match ${v[S.keys.match]} on the schedule (${teams.join(', ')}). Probably a typo in the match or team number.`;
+  if (st && m[st] && String(m[st]) !== team) return `The schedule has team ${m[st]} at ${st}, not ${team}.`;
+  return '';
 }
 
 let showAll = false;
@@ -188,10 +208,13 @@ function renderTable() {
   const limit = showAll ? fams.length : 300;
   $('table').tBodies[0].innerHTML = fams.slice(0, limit).map(f => {
     const h = f.heads[0];
-    const cls = f.heads.length > 1 ? 'disputed' : f.members.length > 1 ? 'edited' : '';
-    return `<tr data-fam="${esc(f.key)}" class="${cls}">${order.map(c => `<td class="${isNum(c) ? 'num' : ''}" title="${esc(h.v[c])}">${esc(h.v[c])}</td>`).join('')}</tr>`;
+    const off = offSchedule(h.v);
+    const cls = [f.heads.length > 1 ? 'disputed' : f.members.length > 1 ? 'edited' : '', off ? 'offsched' : ''].join(' ');
+    return `<tr data-fam="${esc(f.key)}" class="${cls}">${order.map(c => `<td class="${isNum(c) ? 'num' : ''}" title="${esc(c === k.team && off ? off : h.v[c])}">${esc(h.v[c])}</td>`).join('')}</tr>`;
   }).join('') || `<tr><td colspan="${order.length}" style="padding:28px;color:var(--mute)">${S.records.length ? 'Nothing matches this search or event.' : 'No entries yet. Scan a QRScout code, receive from another device, or import a sheet in Setup.'}</td></tr>`;
-  $('table-note').innerHTML = fams.length > limit ? `Showing ${limit} of ${fams.length.toLocaleString()} entries. <button class="ghost" id="show-all">Show all</button>` : `${fams.length.toLocaleString()} ${fams.length === 1 ? 'entry' : 'entries'} shown. Click a row to view its history or correct it.`;
+  const offCount = S.schedule ? fams.filter(f => offSchedule(f.heads[0].v)).length : 0;
+  const offNote = offCount ? ` <b style="color:#c98a00">${offCount} ${offCount === 1 ? 'entry doesn\'t' : 'entries don\'t'} match the schedule</b> (highlighted; hover the team for details).` : '';
+  $('table-note').innerHTML = (fams.length > limit ? `Showing ${limit} of ${fams.length.toLocaleString()} entries. <button class="ghost" id="show-all">Show all</button>` : `${fams.length.toLocaleString()} ${fams.length === 1 ? 'entry' : 'entries'} shown. Click a row to view its history or correct it.`) + offNote;
   if ($('show-all')) $('show-all').onclick = () => { showAll = true; renderTable(); };
   const all = [...S.view.current, ...S.view.conflicts].filter(f => S.eventFilter === ALL || (f.heads[0].ev ?? '') === S.eventFilter);
   $('st-entries').textContent = all.length.toLocaleString();
@@ -319,7 +342,7 @@ function renderSendInfo() {
 async function buildSend() {
   const { from, to } = selectedRange();
   const records = S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
-  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records });
+  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event } });
   enc = new Encoder(bytes, +$('frame-size').value);
   seq = 0;
   sendBatch = { from, to, n: records.length, size: bytes.length };
@@ -407,12 +430,43 @@ async function finishTransfer(bytes, secs) {
   await db.setMeta('names', S.names);
   noteRange(batch.src, batch.from, batch.to);
   await db.setMeta('sources', S.sources);
+  const offers = await adoptExtras(batch);
   $('rx-pct').textContent = 'Done';
   const n = batch.records.length, plural = (x, w) => `${x.toLocaleString()} ${w}${x === 1 ? '' : 's'}`;
   $('rx-status').innerHTML = `<b>Received ${plural(n, 'record')} from ${esc(batch.name)} in ${secs.toFixed(1)} s.</b> ${added.length.toLocaleString()} new here, ${(n - added.length).toLocaleString()} already held.`;
+  $('rx-status').insertAdjacentHTML('beforeend', offers);
   beep('good'); if (navigator.vibrate) navigator.vibrate(200);
   refresh();
 }
+
+// A transfer also carries the sender's form config, match schedule and event name.
+// The schedule is adopted if it's newer; config and event are offered, not forced.
+async function adoptExtras(batch) {
+  const x = batch.extras || {};
+  let html = '';
+  if (x.schedule && (!S.schedule || (x.schedule.fetched || 0) > (S.schedule.fetched || 0))) {
+    S.schedule = x.schedule; await db.setMeta('schedule', S.schedule);
+    html += `<br><span class="note">Got ${esc(batch.name)}'s match schedule (${Object.keys(x.schedule.matches || {}).length} matches).</span>`;
+  }
+  pendingOffer = {};
+  if (x.config && JSON.stringify(columnsFromConfig(x.config).map(c => c.code)) !== JSON.stringify(S.cols.map(c => c.code))) {
+    pendingOffer.config = x.config;
+    html += `<br><span class="row" style="margin-top:8px"><span>${esc(batch.name)} uses a different form (${esc(x.config.page_title || x.config.title || 'config')}).</span><button class="ghost" data-adopt="config">Use their form</button></span>`;
+  }
+  if (x.event && x.event !== S.event) {
+    pendingOffer.event = x.event;
+    html += `<br><span class="row" style="margin-top:8px"><span>${esc(batch.name)} is filing entries under “${esc(x.event)}”${S.event ? ` (this device: “${esc(S.event)}”)` : ''}.</span><button class="ghost" data-adopt="event">Use “${esc(x.event)}” here too</button></span>`;
+  }
+  return html;
+}
+let pendingOffer = {};
+$('rx-status').addEventListener('click', async e => {
+  const b = e.target.closest('[data-adopt]'); if (!b) return;
+  if (b.dataset.adopt === 'config' && pendingOffer.config) { setConfig(pendingOffer.config); await loadScout(); toast('Now using their form.'); }
+  if (b.dataset.adopt === 'event' && pendingOffer.event) { S.event = pendingOffer.event; await db.setMeta('event', S.event); S.eventFilter = null; toast(`New entries will be filed under “${S.event}”.`); }
+  b.disabled = true; b.textContent = 'Done';
+  refresh();
+});
 
 // Remember which parts of each device's log this device has received.
 function noteRange(src, from, to) {
@@ -517,6 +571,52 @@ $('backup').onclick = () => {
   const records = [...S.records].sort((a, b) => a.seq - b.seq).map(portable);
   download(`scout-sync-backup-${fileSafe(S.device.name)}-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify({ app: 'scout-sync', v: 1, device: S.device, config: S.config, records }), 'application/json');
 };
+function describeSchedule() {
+  const n = S.schedule ? Object.keys(S.schedule.matches || {}).length : 0;
+  $('sched-desc').textContent = n ? `${n} qualification matches for ${S.schedule.event || 'this event'}${S.schedule.fetched ? `, loaded ${fmtTime(S.schedule.fetched)}` : ''}. The scout form fills in teams from it, and the Data tab flags entries that don't match.` : $('sched-desc').textContent;
+}
+async function saveSchedule(sch) { S.schedule = sch; await db.setMeta('schedule', sch); describeSchedule(); refresh(); }
+$('tba-fetch').onclick = async () => {
+  const ev = $('tba-event').value.trim().toLowerCase(), key = $('tba-key').value.trim();
+  await db.setMeta('tba', { ev, key });
+  if (!ev || !key) { toast('Enter the event key and your TBA read API key.'); return; }
+  try {
+    const r = await fetch(`https://www.thebluealliance.com/api/v3/event/${encodeURIComponent(ev)}/matches/simple`, { headers: { 'X-TBA-Auth-Key': key } });
+    if (!r.ok) throw new Error(r.status === 401 ? 'TBA rejected the API key' : r.status === 404 ? 'TBA has no event with that key' : `TBA answered ${r.status}`);
+    const matches = {};
+    for (const m of await r.json()) {
+      if (m.comp_level !== 'qm') continue;
+      const row = {};
+      m.alliances.red.team_keys.forEach((t, i) => (row['R' + (i + 1)] = Number(t.replace('frc', ''))));
+      m.alliances.blue.team_keys.forEach((t, i) => (row['B' + (i + 1)] = Number(t.replace('frc', ''))));
+      matches[m.match_number] = row;
+    }
+    if (!Object.keys(matches).length) throw new Error('The qualification schedule isn\'t out yet');
+    await saveSchedule({ event: ev, fetched: Date.now(), matches });
+    toast(`Loaded ${Object.keys(matches).length} matches.`);
+  } catch (e) { toast(`${e.message || 'Couldn\'t reach TBA'}. Are you online?`, 4000); }
+};
+$('sched-apply').onclick = async () => {
+  const matches = {};
+  for (const r of parseTable($('sched-paste').value)) {
+    const n = parseInt(r[0], 10), teams = r.slice(1, 7).map(x => parseInt(String(x).replace(/\D/g, ''), 10));
+    if (!Number.isFinite(n) || teams.some(t => !Number.isFinite(t))) continue;
+    matches[n] = Object.fromEntries(['R1', 'R2', 'R3', 'B1', 'B2', 'B3'].map((st, i) => [st, teams[i]]));
+  }
+  if (!Object.keys(matches).length) { toast('No lines looked like: match, R1, R2, R3, B1, B2, B3'); return; }
+  await saveSchedule({ event: S.event || 'pasted', fetched: Date.now(), matches });
+  toast(`Loaded ${Object.keys(matches).length} matches.`);
+};
+$('hopper').onclick = async () => {
+  try {
+    const r = await fetch('events/2026-hopper.tsv');
+    if (!r.ok) throw new Error();
+    const n = await importTable(await r.text(), '2026 Hopper (real, no comments)', 'import');
+    S.eventFilter = '2026 Hopper (real, no comments)';
+    refresh();
+    toast(n ? `Added ${n.toLocaleString()} entries from the 2026 Hopper division.` : 'The Hopper data is already here.');
+  } catch { toast("Couldn't load the Hopper data. Open the app online once so it can be saved for offline use."); }
+};
 $('sample').onclick = async () => {
   const n = await importTable(sampleTSV(), 'Sample (fake data)', 'import');
   S.eventFilter = 'Sample (fake data)';
@@ -526,7 +626,7 @@ $('sample').onclick = async () => {
 $('erase').onclick = async () => {
   if (!confirm(`Erase all ${S.records.length.toLocaleString()} records from this device? This can't be undone here.`)) return;
   await db.wipe();
-  S.records = []; S.names = {}; S.sources = {}; S.event = ''; S.eventFilter = null;
+  S.records = []; S.names = {}; S.sources = {}; S.event = ''; S.eventFilter = null; S.schedule = null;
   setConfig(builtInConfig);
   refresh(); renderSetup();
   toast('This device has been erased.');
@@ -536,6 +636,9 @@ async function renderSetup() {
   $('dev-name').value = S.device.name;
   $('event-name').value = S.event;
   $('dev-id').textContent = S.device.id;
+  const tba = await db.getMeta('tba', {});
+  $('tba-event').value = tba.ev || ''; $('tba-key').value = tba.key || '';
+  describeSchedule();
   let state = 'Unknown';
   try {
     const persisted = await navigator.storage?.persisted?.();
@@ -546,9 +649,14 @@ async function renderSetup() {
 }
 
 /* ================= tabs and start ================= */
-const TABS = ['data', 'send', 'receive', 'setup'];
+const TABS = ['scout', 'data', 'analysis', 'send', 'receive', 'setup'];
+let currentTab = 'data';
 function show(tab) {
+  currentTab = tab;
   for (const t of TABS) { $('tab-' + t).setAttribute('aria-selected', t === tab); $('panel-' + t).hidden = t !== tab; }
+  try { localStorage.setItem('scout-sync-tab', tab); } catch { /* optional */ }
+  if (tab === 'analysis') showAnalysis();
+  if (tab === 'scout') loadScout();
   if (tab !== 'receive') stopCamera();
   if (tab !== 'send') stopSend();
   if (tab === 'send') buildSend();
@@ -557,11 +665,35 @@ function show(tab) {
 }
 for (const t of TABS) $('tab-' + t).onclick = () => show(t);
 
+/* ---------- scout form and analysis ---------- */
+initScout({
+  getConfig: () => S.config, cols: () => S.cols, getEvent: () => S.event, deviceId: () => S.device.id,
+  store, contentId, makeRecord, getMeta: db.getMeta, setMeta: db.setMeta,
+  schedule: () => S.schedule,
+  mine: () => { const replaced = new Set(S.records.flatMap(r => r.rep)); return S.records.filter(r => r.via === 'scout' && !replaced.has(r.id)).sort((a, b) => a.seq - b.seq); },
+});
+initAnalysis();
+function showAnalysis() {
+  const events = [...new Set(S.records.map(r => r.ev ?? ''))].sort();
+  const sel = $('an-event');
+  const cur = sel.value || S.eventFilter || ALL;
+  sel.innerHTML = [`<option value="${ALL}">All events</option>`, ...events.map(e => `<option value="${esc(e)}">${esc(e || '(no event)')}</option>`)].join('');
+  sel.value = [ALL, ...events].includes(cur) ? cur : ALL;
+  const ev = sel.value;
+  const entries = S.view.current.filter(f => ev === ALL || (f.heads[0].ev ?? '') === ev).map(f => f.heads[0].v);
+  renderAnalysis(entries, S.cols, S.keys);
+}
+$('an-event').onchange = showAnalysis;
+const setHead = () => document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px');
+window.addEventListener('resize', setHead); setHead();
+
 (async () => {
   // Small screens can't draw the densest code big enough for another camera to read.
   if (Math.min(screen.width, innerWidth) < 700) $('frame-size').value = '600';
   await load();
   try { await navigator.storage?.persist?.(); } catch { /* optional */ }
-  show(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'data');
+  let last = null; try { last = localStorage.getItem('scout-sync-tab'); } catch { /* optional */ }
+  const want = location.hash.slice(1);
+  show(TABS.includes(want) ? want : TABS.includes(last) ? last : 'data');
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

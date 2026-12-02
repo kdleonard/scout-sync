@@ -21,7 +21,7 @@ def launch(p, name, video=None):
     pg = ctx.pages[0] if ctx.pages else ctx.new_page()
     pg.on('pageerror', lambda e: errors.append(f'{name}: {e}'))
     pg.on('dialog', lambda d: d.accept())
-    pg.goto(URL); pg.wait_for_selector('#st-seq')
+    pg.goto(URL + '#data'); pg.wait_for_selector('#st-seq')
     pg.wait_for_timeout(400)
     return ctx, pg
 

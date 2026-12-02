@@ -17,6 +17,8 @@ for (const [entry, tpl, out] of pages) {
 }
 copyFileSync('node_modules/zxing-wasm/dist/reader/zxing_reader.wasm', 'docs/zxing_reader.wasm');
 for (const f of ['icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png']) if (existsSync('assets/' + f)) copyFileSync('assets/' + f, 'docs/' + f);
+mkdirSync('docs/events', { recursive: true });
+copyFileSync('assets/events/2026-hopper.tsv', 'docs/events/2026-hopper.tsv');
 
 writeFileSync('docs/manifest.webmanifest', JSON.stringify({
   name: 'Scout Sync', short_name: 'Scout Sync', start_url: './', scope: './', display: 'standalone',
@@ -25,7 +27,7 @@ writeFileSync('docs/manifest.webmanifest', JSON.stringify({
 }, null, 2));
 
 const version = Date.now().toString(36);
-const files = ['./', './index.html', './transfer-test.html', './zxing_reader.wasm', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png'];
+const files = ['./', './index.html', './transfer-test.html', './zxing_reader.wasm', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-192.png', './icon-512.png', './events/2026-hopper.tsv'];
 writeFileSync('docs/sw.js', `// Caches the app so it opens with no signal. Online, it fetches fresh copies
 // (so updates arrive) and falls back to the cache when the network fails.
 const C='scout-sync-${version}';

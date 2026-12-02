@@ -25,3 +25,9 @@ const bytes = await packBatch({ src: 'abcd2345', name: 'Hub', from: 1, to: recs.
 assert.deepStrictEqual((await unpackBatch(bytes)).records, recs.map(portable));
 console.log(`full event: ${recs.length} records -> ${(bytes.length / 1024).toFixed(0)} KB compressed`);
 console.log('all packet tests passed');
+
+// Extras (form config + schedule) ride along in the header
+const ex = { config: { title: 'x', sections: [] }, schedule: { event: 'e', fetched: 5, matches: { 1: { R1: 254 } } }, event: 'Week 1' };
+const withEx = await unpackBatch(await packBatch({ src: 's', name: 'Hub', from: 1, to: 1, total: 1, records: odd.slice(0, 1), extras: ex }));
+assert.deepStrictEqual(withEx.extras, ex);
+console.log('extras round trip passed');
