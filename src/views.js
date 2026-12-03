@@ -193,7 +193,6 @@ function onClick(e) {
   if (d.teamnav) { const ts = allTeams(), i = ts.indexOf(V.team); V.team = ts[(i + Number(d.teamnav) + ts.length) % ts.length]; save(); render(); return; }
   if (d.matchnav) { const ms = matchNumbers(), i = ms.indexOf(Number(V.match)); V.match = String(ms[Math.max(0, Math.min(ms.length - 1, (i < 0 ? 0 : i) + Number(d.matchnav)))]); save(); render(); return; }
   if (d.nextus) { const n = nextOurMatch(); if (n) { V.match = String(n); save(); render(); } return; }
-  if (d.ourteam) { V.team = String(C.ourTeam); save(); render(); return; }
   if (d.sort) { V.sort = { id: d.sort, dir: V.sort.id === d.sort ? -V.sort.dir : (d.sort === 'team' ? 1 : (metric(d.sort)?.low ? 1 : -1)) }; save(); render(); return; }
   if (d.chart) { V.chart = d.chart; save(); render(); return; }
   if (d.morerank !== undefined) { V.showAllRank = !V.showAllRank; render(); return; }
@@ -306,7 +305,7 @@ function renderTeam() {
   const t = V.team, s = BY.get(t), rk = C.tba?.rankings?.[t], hl = headlines();
   const picker = `<div class="row picker"><button class="ghost" data-teamnav="-1" aria-label="Previous team">‹</button>
     <form id="team-form" class="row"><input type="text" inputmode="numeric" list="all-teams" value="${esc(t)}" aria-label="Team number" style="width:120px"><button class="act">Go</button></form>
-    <button class="ghost" data-teamnav="1" aria-label="Next team">›</button>${C.ourTeam ? `<button class="ghost" data-ourteam>Our team (${esc(C.ourTeam)})</button>` : ''}
+    <button class="ghost" data-teamnav="1" aria-label="Next team">›</button>
     <button class="ghost" data-addcompare="${esc(t)}">Compare</button></div><datalist id="all-teams">${ts.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const facts = [
     rk && metric('tba:rank') ? ['Rank', `#${rk.rank}`, `${rk.w}-${rk.l}-${rk.t}`] : null,

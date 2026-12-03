@@ -91,7 +91,7 @@ function setConfig(config, save = true) {
   S.cols = columnsFromConfig(config);
   S.keys = keyColumns(S.cols);
   if (save) db.setMeta('config', config);
-  const desc = `${config.page_title || config.title || 'Config'}${config.teamNumber ? ` (team ${config.teamNumber})` : ''}: ${S.cols.length} columns.`;
+  const desc = `${config.page_title || config.title || 'Config'}: ${S.cols.length} columns.`;
   $('config-desc').textContent = desc; $('sc-config-desc').textContent = desc;
 }
 
@@ -988,7 +988,7 @@ function pushViews() {
   if (currentTab !== 'data' || currentSub() === 'entries') return;
   const ev = S.eventFilter;
   const entries = [...S.view.current, ...S.view.conflicts].filter(f => ev === ALL || (f.heads[0].ev ?? '') === ev).map(f => f.heads[0].v);
-  setViewData({ entries, cols: S.cols, keys: S.keys, config: S.config, tba: S.tba, schedule: S.schedule, ourTeam: S.config.teamNumber, picklist: S.picklists[pickKey()], mode: $('an-mode').value, teamColors: S.teamColors, useTeamColors: S.useTeamColors });
+  setViewData({ entries, cols: S.cols, keys: S.keys, config: S.config, tba: S.tba, schedule: S.schedule, picklist: S.picklists[pickKey()], mode: $('an-mode').value, teamColors: S.teamColors, useTeamColors: S.useTeamColors });
 }
 const setHead = () => document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px');
 window.addEventListener('resize', setHead); setHead();
