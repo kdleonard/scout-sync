@@ -2,7 +2,21 @@
 
 Offline-first FRC scouting data hub. It collects QRScout entries, keeps every correction, and moves a whole event's data between devices with an animated QR code. No Wi-Fi or hotspot is needed, so it stays clear of the event wireless rules (E301).
 
-**Open it:** https://kdleonard.github.io/scout-sync/. After the first load it works with no signal. On iPads, use Share → Add to Home Screen.
+**Try it:** https://kdleonard.github.io/scout-sync/ (no cloud). After the first load it works with no signal. On iPads, use Share → Add to Home Screen.
+
+## Guide
+
+Plain-language docs for teams, no coding needed:
+
+- **[How it works](guide/how-it-works.md)**: records and corrections, animated QR transfers, the cloud.
+- **[Setting up your team's copy](guide/setup.md)**: about 20 minutes, once a season.
+- **[Cloudflare setup guide](guide/cloudflare.md)**: your team's free cloud, step by step.
+- **[Using it at an event](guide/event-day.md)**: before, during and after a competition.
+- **[Troubleshooting](guide/troubleshooting.md)**
+
+Fastest way to get your own copy with a cloud (details in the [Cloudflare guide](guide/cloudflare.md)):
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kdleonard/scout-sync)
 
 ## What it does
 
@@ -24,7 +38,7 @@ Offline-first FRC scouting data hub. It collects QRScout entries, keeps every co
 
 Optional `scoutSync.phases` in the config names the game's phases for timelines, for example `{"name": "Shift 1", "field": "teleopActions", "from": 10, "to": 35}`. QRScout ignores this key.
 
-## How it works
+## How the code is organised
 
 | File | |
 |---|---|
@@ -60,12 +74,12 @@ python3 test/e2e_qrfile.py   # save GIF and video, read each (and a re-compresse
 python3 test/e2e_views.py tba-fixtures/  # Data pages, TBA sync, picklist, config editor
 TBA_KEY=... python3 test/e2e_custom.py  # live TBA sync and the Customize dialog (key is read from the environment)
 TBA_KEY=... python3 test/e2e_colors.py  # team colours, scatter labels, touch taps
-npx wrangler d1 migrations apply scout-sync --local
-npx wrangler d1 execute scout-sync --local --command "INSERT OR REPLACE INTO settings VALUES ('team_key','test-pass-123')"
-npx wrangler dev --port 8787 &
+npx wrangler dev --port 8787 &         # local Worker + local D1 (tables are created on the first request)
+curl -X POST -d '{"action":"claim","newKey":"test-pass-123"}' http://127.0.0.1:8787/api/sync   # set the first password
 python3 test/e2e_cloud.py              # two devices syncing only through the cloud, plus CSV, archive, clear, password change
+CLOUD_SITE=https://… CLOUD_KEY=… python3 test/e2e_cloud.py   # the same against a live site (it clears what it adds)
 ```
 
 ### Deploying the cloud
 
-Cloudflare dashboard → Workers & Pages → Create → Import a repository → this repo. Name the Worker `scout-sync`, leave the build command empty (`docs/` is committed prebuilt), deploy command `npx wrangler deploy`. The D1 database id is in `wrangler.jsonc`; for a new database run `wrangler d1 create`, put its id there, apply `migrations/` and insert a `team_key` row into `settings`.
+See the [Cloudflare setup guide](guide/cloudflare.md). In short: Workers Builds on this repo (Worker name = `name` in `wrangler.jsonc`, empty build command since `docs/` is committed prebuilt, deploy command `npx wrangler deploy`). `wrangler.jsonc` has no database id, so the first deploy provisions the D1 database automatically. The Worker creates its tables on the first request (`migrations/0001_init.sql` documents the same schema), and the first visitor sets the team password from Setup → Cloud (`claim`, which only works while no password exists).

@@ -850,6 +850,17 @@ $('cloud-events').addEventListener('click', async e => {
     catch (err) { toast(`Couldn't clear: ${err.message}.`); }
   }
 });
+$('cloud-claim').onclick = async () => {
+  const k = $('cloud-firstkey').value.trim();
+  if (k.length < 6) { toast('Use at least 6 characters.'); return; }
+  try {
+    await cloudCall(location.origin + '/api/sync', { action: 'claim', newKey: k });
+    S.cloudNew = false;
+    S.cloud = { url: '', key: k }; await db.setMeta('cloud', S.cloud);
+    renderSetup(); toast('Team password set. Type it on the other devices, or pass it on with a QR transfer.');
+    cloudRun();
+  } catch (err) { toast(`Couldn't set it: ${err.message}.`); S.cloudNew = false; renderSetup(); }
+};
 $('cloud-setkey').onclick = async () => {
   const k = $('cloud-newkey').value.trim();
   if (k.length < 6) { toast('Use at least 6 characters.'); return; }
@@ -937,6 +948,7 @@ async function renderSetup() {
   $('cloud-url').value = S.cloud?.url || (S.cloudHere ? location.origin + '/api/sync' : ''); $('cloud-key').value = S.cloud?.key || '';
   $('cloud-url-note').textContent = S.cloudHere ? 'This site has its own cloud, so this is filled in automatically.' : 'Only needed when this copy of the app is opened from somewhere other than the team’s Cloudflare site.';
   $('cloud-server-box').open = !S.cloudHere && !S.cloud?.url;
+  $('cloud-first').hidden = !S.cloudNew;
   renderCloudEvents();
   $('dev-name').value = S.device.name;
   $('event-name').value = S.event;
@@ -1002,7 +1014,9 @@ window.addEventListener('resize', setHead); setHead();
   const want = location.hash.slice(1);
   show(TABS.includes(want) ? want : TABS.includes(last) ? last : 'data');
   tbaSync();
-  S.cloudHere = await cloudHere();
+  const here = await cloudHere();
+  S.cloudHere = !!here; S.cloudNew = !!here?.needsPassword;
+  if (S.cloudNew) show('setup');
   if (currentTab === 'setup') renderSetup();
   if (cloudUrl() && S.cloud?.key) { setCloudState('', 'Waiting to sync…'); const last = await db.getMeta('cloud-last', 0); if (last) setCloudState('ok', `Last synced ${fmtTime(last)}.`); cloudRun(); }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

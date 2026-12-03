@@ -1,5 +1,7 @@
 // Cloudflare Worker: serves the app from docs/ and the cloud API under /api (worker/index.js).
-// The D1 database "scout-sync" holds the team's records (schema in migrations/).
+// The D1 database "scout-sync" holds the team's records. There's no database id here on
+// purpose: on the first deploy Cloudflare creates the database and connects it, and the
+// Worker creates its own tables. So a fork deploys to any Cloudflare account unchanged.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "scout-sync",
@@ -14,7 +16,6 @@
     {
       "binding": "DB",
       "database_name": "scout-sync",
-      "database_id": "355f817e-dc1b-452d-8457-a3e02cd94397",
       "migrations_dir": "migrations"
     }
   ],

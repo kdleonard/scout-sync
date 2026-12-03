@@ -39,7 +39,12 @@ export async function cloudSync(ctx) {
   return { pushed, pulled, pushedSeq, pulledSeq: since, picklists };
 }
 
-// Is there a Scout Sync cloud at this site? (true when the app is served by the Worker)
+// Is there a Scout Sync cloud at this site? (yes when the app is served by the Worker)
+// Returns null, or { needsPassword } for a brand-new cloud nobody has set up yet.
 export async function cloudHere() {
-  try { const r = await fetch('/api/ping', { cache: 'no-store' }); return r.ok && (await r.json()).app === 'scout-sync-cloud'; } catch { return false; }
+  try {
+    const r = await fetch('/api/ping', { cache: 'no-store' });
+    const j = r.ok ? await r.json() : null;
+    return j?.app === 'scout-sync-cloud' ? { needsPassword: !!j.needsPassword } : null;
+  } catch { return null; }
 }

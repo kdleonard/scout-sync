@@ -1,12 +1,29 @@
 // Scout Sync on Cloudflare: serves the app (docs/) and the cloud API under /api.
-// Storage is a D1 database bound as env.DB (schema: migrations/0001_init.sql).
+// Storage is a D1 database bound as env.DB. Cloudflare creates the database on the
+// first deploy, and the Worker creates its tables on the first request, so a new
+// copy needs no database setup. The first person to open the site picks the team
+// password (Setup → Cloud).
 //
-//   GET  /api/ping                               is there a cloud here? (no password)
+//   GET  /api/ping                               is there a cloud here? does it need a password yet?
+//   POST /api/sync   {action: 'claim', newKey}    set the first password (only while there is none)
 //   POST /api/sync   {action, key, ...}           push | pull | events | clear | setkey
 //   GET  /api/export.csv?key=…&event=…            current entries, sheet column order (for IMPORTDATA)
 //   GET  /api/archive.json?key=…[&event=…]        everything, in the app's backup format
 
 const PULL_LIMIT = 500;
+
+// Same as migrations/0001_init.sql.
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS records (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, t INTEGER NOT NULL, dev TEXT NOT NULL, ev TEXT NOT NULL DEFAULT '', rep TEXT NOT NULL DEFAULT '', del INTEGER NOT NULL DEFAULT 0, v TEXT NOT NULL, received INTEGER NOT NULL)`,
+  'CREATE INDEX IF NOT EXISTS records_ev ON records(ev)',
+  'CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
+];
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  await env.DB.batch(SCHEMA.map(q => env.DB.prepare(q)));
+  schemaReady = true;
+}
 
 export default {
   async fetch(request, env) {
@@ -14,10 +31,13 @@ export default {
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors({ 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' }) });
     try {
-      if (url.pathname === '/api/ping') return json({ ok: true, app: 'scout-sync-cloud', v: 1 });
+      if (!env.DB) return json({ ok: false, error: 'This site has no database connected' }, 500);
+      await ensureSchema(env);
+      if (url.pathname === '/api/ping') return json({ ok: true, app: 'scout-sync-cloud', v: 1, needsPassword: !(await setting(env, 'team_key')) });
       if (url.pathname === '/api/sync' && request.method === 'POST') {
         let body;
         try { body = JSON.parse(await request.text()); } catch { return json({ ok: false, error: 'Bad request' }, 400); }
+        if (body.action === 'claim') return json(await claim(env, body));
         if (!(await keyOk(env, body.key))) return json({ ok: false, error: 'Wrong team password' }, 403);
         const fn = { push, pull, events, clear, setkey }[body.action];
         return fn ? json(await fn(env, body)) : json({ ok: false, error: 'Unknown action' }, 400);
@@ -60,6 +80,14 @@ function fromRow(r) {
 }
 
 /* ---------- actions ---------- */
+async function claim(env, body) {
+  const k = String(body.newKey || '').trim();
+  if (k.length < 6) return { ok: false, error: 'Use at least 6 characters' };
+  // Only succeeds while there is no password, so it can't take over a cloud in use.
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO settings (k, v) VALUES ('team_key', ?)").bind(k).run();
+  return r.meta?.changes ? { ok: true } : { ok: false, error: 'This cloud already has a team password' };
+}
+
 async function push(env, body) {
   const now = Date.now();
   const recs = (body.records || []).filter(r => r && typeof r.id === 'string' && r.id);

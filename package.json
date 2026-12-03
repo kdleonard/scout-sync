@@ -1,7 +1,7 @@
 {
   "name": "scout-sync",
   "version": "1.0.0",
-  "description": "Offline FRC scouting data transfer test: fountain-coded animated QR codes",
+  "description": "Offline-first FRC scouting: QRScout-compatible forms, animated-QR transfers between devices, and an optional Cloudflare cloud.",
   "type": "module",
   "directories": {
     "test": "test"
@@ -19,5 +19,12 @@
   "devDependencies": {
     "pngjs": "^7.0.0",
     "wrangler": "^4.170.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "The database that stores your team's scouting records. Cloudflare creates it for you; the app creates its own tables. Any name works, for example `scout-sync`."
+      }
+    }
   }
 }
