@@ -19,7 +19,7 @@ Offline-first FRC scouting data hub. It collects QRScout entries, keeps every co
 - **Scatter plots:** every dot has a small team-number label. The dot nearest the pointer (or finger) grows and shows its numbers. Click it, or on a touchscreen tap it a second time, to open that team.
 - **Customize** (on every Data page): tick or untick what's shown. Sections apply to the page you're on, metrics apply to every Data page, and chart types apply to Charts. On Entries it picks the table's columns. Settings are saved on the device.
 - **Cloud (Cloudflare):** the site can run as a Cloudflare Worker with a D1 database (free plan: 500 MB, far more than a season). Then the cloud is built in: open the Cloudflare address, type the team password in Setup → Cloud, and every device with internet pushes its new records and pulls everyone else's (on start, on reconnect, every 2 minutes and shortly after new entries). Picklists and the form config sync too, and QR transfers hand the cloud settings to devices that don't have them. Setup → Cloud lists each event in the cloud with **Archive** (a backup file that Setup → Import loads into any copy of the site), **CSV** (current entries in Data Entry column order) and **Clear…** (removes that event from the cloud only), so one database can be reused event after event. A Google Sheet can pull the live CSV with `IMPORTDATA` (the formula is shown in Setup). Copies of the site without a Worker (like GitHub Pages) can still sync to it by entering its address under Cloud address.
-- **Send / Receive:** move records between any two devices with one animated QR code (a full event takes about 7 seconds). **Since #** sends only what's new. A transfer also carries the sender's schedule, TBA data and picklist (adopted when newer), plus its form and event name (offered, not forced).
+- **Send / Receive:** move records between any two devices with one animated QR code (a full event takes about 7 seconds). **Since #** sends only what's new. **Save as a GIF or video** turns the same transfer into a file to text, email or AirDrop; the other device opens it in Receive → **Open a GIF or video** (or plays it on any screen for a camera). A transfer also carries the sender's schedule, TBA data and picklist (adopted when newer), plus its form and event name (offered, not forced).
 - **Setup:** device name, current event, the form config (editor with checks, load from URL or file, download, reset), the match schedule, TBA event and API keys, import and backup, and test events. With TBA keys set, the device refreshes OPRs, component OPRs, rankings, results and the schedule (plus Statbotics EPA) whenever it's online, every few minutes.
 
 Optional `scoutSync.phases` in the config names the game's phases for timelines, for example `{"name": "Shift 1", "field": "teleopActions", "from": 10, "to": 35}`. QRScout ignores this key.
@@ -31,6 +31,7 @@ Optional `scoutSync.phases` in the config names the game's phases for timelines,
 | `src/records.js` | Record format. Records are only ever added; a correction lists the ids it replaces (`rep`). `resolve()` groups records into entries and finds the current version, disagreements and deletions. The result doesn't depend on arrival order. |
 | `src/db.js` | On-device storage (IndexedDB). Each new record gets this device's next arrival number (`seq`). |
 | `src/packets.js` | Transfer contents: a slice of one device's log, compressed. |
+| `src/qrfile.js` | Writes the transfer as a looping GIF or a recorded video, and reads GIFs frame by frame. |
 | `src/fountain.js`, `src/base45.js` | Fountain-coded animated QR. Frames can be caught in any order; any ~K of them rebuild the data. |
 | `src/qrscout.js` | Reads QRScout configs and scans. Column order matches QRScout's output and the Data Entry sheet. |
 | `src/scout.js` | The scout form. |
@@ -55,6 +56,7 @@ npm run build       # writes docs/ (served by GitHub Pages)
 python3 -m http.server 8766 -d docs &
 python3 test/e2e_hub.py   # two-device sync test in headless Chrome (needs Playwright + ffmpeg)
 python3 test/e2e_scout.py schedule.csv   # scout form, QR output, Hopper data, schedule checks
+python3 test/e2e_qrfile.py   # save GIF and video, read each (and a re-compressed video) on fresh devices
 python3 test/e2e_views.py tba-fixtures/  # Data pages, TBA sync, picklist, config editor
 TBA_KEY=... python3 test/e2e_custom.py  # live TBA sync and the Customize dialog (key is read from the environment)
 TBA_KEY=... python3 test/e2e_colors.py  # team colours, scatter labels, touch taps

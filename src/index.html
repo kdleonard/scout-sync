@@ -39,9 +39,9 @@ h2{font-size:18px;margin:0}
 label{font-size:14px;color:var(--mute);display:grid;gap:5px}
 input[type=text],input[type=number],input[type=search],input[type=url],select,textarea{font-size:16px;min-height:44px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
 textarea{min-height:80px;font-family:ui-monospace,Consolas,monospace;font-size:14px}
-button.act,button.ghost,label.ghost{font-size:15px;font-weight:600;min-height:44px;padding:0 16px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button.act,a.act,button.ghost,label.ghost{font-size:15px;font-weight:600;min-height:44px;padding:0 16px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button.act{border:0;background:#f4efef;color:#1a0003}
-button.act.mint{background:var(--mint);color:var(--mint-ink)}
+button.act.mint,a.act.mint{background:var(--mint);color:var(--mint-ink)}
 button.ghost,label.ghost{border:1px solid var(--line);background:none;color:var(--ink)}
 label.ghost{position:relative;overflow:hidden}
 label.ghost input{position:absolute;inset:0;opacity:0;cursor:pointer}
@@ -370,6 +370,16 @@ tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
         <input type="range" id="fps" min="2" max="20" value="10">
       </label>
       <p class="note">The receiving device can catch frames in any order and miss some. It finishes once it has slightly more frames than the minimum.</p>
+      <details id="save-anim">
+        <summary>Save as a GIF or video</summary>
+        <p class="note">For sending data without the cloud: text, email or AirDrop the file. The other device opens it in Receive → <b>Open a GIF or video</b>, or plays it on any screen for a camera to scan. Anyone with the file gets everything in it, including the cloud password if this device has one.</p>
+        <div class="row">
+          <button class="ghost" id="save-gif">Save GIF</button>
+          <button class="ghost" id="save-video">Save video</button>
+        </div>
+        <p class="note" id="save-status" aria-live="polite"></p>
+        <div class="row" id="save-out" hidden></div>
+      </details>
     </div>
   </section>
 
@@ -381,7 +391,10 @@ tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
         <progress id="progress" value="0" max="1"></progress>
         <p class="note" id="rx-detail">Point at another device's Send screen, or at a scout's QRScout code.</p>
       </div>
-      <button class="act mint" id="cam-btn">Start camera</button>
+      <div class="row">
+        <button class="act mint" id="cam-btn">Start camera</button>
+        <label class="ghost">Open a GIF or video<input type="file" id="rx-file" accept="image/gif,video/*"></label>
+      </div>
       <p id="rx-status" style="margin:0"></p>
       <div id="rx-sources" class="note"></div>
       <div class="row" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px">

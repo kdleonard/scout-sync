@@ -13,6 +13,7 @@ import { initViews, setData as setViewData, go as goSub, currentSub, openCustomi
 import { fetchEventData, forTransfer, mergeReceived } from './tba.js';
 import { initConfigEditor, openConfigEditor, copyColumnNames } from './config-editor.js';
 import { cloudSync, cloudCall, cloudHere } from './cloud.js';
+import { qrMatrices, fileFrameCount, makeGif, makeVideo, videoType, gifFrames } from './qrfile.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -413,6 +414,44 @@ for (const el of [$('frame-size'), $('fps'), $('since'), ...document.querySelect
 }
 window.addEventListener('resize', () => enc && drawFrame());
 
+// Save the transfer as a looping GIF or a video file.
+let saving = false;
+async function saveAnim(kind) {
+  if (saving) return;
+  if (!seqMax()) { toast('Nothing to send yet.'); return; }
+  saving = true;
+  const btns = [$('save-gif'), $('save-video')]; btns.forEach(b => (b.disabled = true));
+  $('save-out').hidden = true; $('save-out').innerHTML = '';
+  try {
+    await buildSend();
+    const fps = +$('fps').value, count = fileFrameCount(enc.K);
+    $('save-status').textContent = 'Drawing frames…';
+    await new Promise(r => setTimeout(r, 30));
+    const mats = qrMatrices(enc, count);
+    let blob, ext;
+    if (kind === 'gif') { blob = makeGif(mats, fps); ext = 'gif'; }
+    else {
+      const secs = Math.ceil(count / fps);
+      blob = await makeVideo(mats, fps, { onProgress: f => ($('save-status').textContent = `Recording… ${Math.round(f * secs)} of ${secs} s (keep this tab open)`) });
+      ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+    }
+    const d = new Date(), z = n => String(n).padStart(2, '0'), stamp = `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`;
+    const name = `scout-sync-${(S.device.name || 'device').replace(/[^\w-]+/g, '-')}-${stamp}.${ext}`;
+    const file = new File([blob], name, { type: blob.type });
+    const url = URL.createObjectURL(blob);
+    $('save-status').textContent = `${name} · ${kb(blob.size)} · ${count} frames, about ${Math.ceil(count / fps)} s per loop.`;
+    $('save-out').innerHTML = `<a class="act mint" href="${url}" download="${esc(name)}" style="text-decoration:none">Download</a>`
+      + (navigator.canShare?.({ files: [file] }) ? '<button class="ghost" id="save-share">Share…</button>' : '');
+    $('save-out').hidden = false;
+    const sh = $('save-share');
+    if (sh) sh.onclick = () => navigator.share({ files: [file], title: 'Scout Sync data' }).catch(() => {});
+  } catch (e) { $('save-status').textContent = "Couldn't make the file: " + e.message; }
+  saving = false; btns.forEach(b => (b.disabled = false));
+}
+$('save-gif').onclick = () => saveAnim('gif');
+$('save-video').onclick = () => saveAnim('video');
+if (!videoType()) { $('save-video').disabled = true; $('save-video').title = "This browser can't record video."; }
+
 /* ================= receive ================= */
 prepareZXingModule({ overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? new URL('zxing_reader.wasm', location.href).href : prefix + path) } });
 const detector = 'BarcodeDetector' in window ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
@@ -567,6 +606,7 @@ function stopCamera() {
   scanning = false;
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = null; $('cam-btn').textContent = 'Start camera';
+  const v = $('video'); if (v.src) { v.pause(); v.removeAttribute('src'); v.load(); }
 }
 async function listCameras() {
   const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
@@ -574,7 +614,61 @@ async function listCameras() {
   sel.innerHTML = '<option value="">Default (back camera)</option>' + cams.map(c => `<option value="${esc(c.deviceId)}">${esc(c.label || 'Camera')}</option>`).join('');
   sel.value = cur;
 }
-$('cam-btn').onclick = () => (stream ? stopCamera() : startCamera());
+$('cam-btn').onclick = () => (stream || scanning ? stopCamera() : startCamera());
+
+// Read a saved GIF or video instead of the camera.
+async function readImage(img) {
+  if (useBuiltIn()) { try { return (await detector.detect(img)).map(c => c.rawValue); } catch { /* use ZXing */ } }
+  const found = await readBarcodes(img, { formats: ['QRCode'], tryHarder: true, maxNumberOfSymbols: 1 });
+  return found.filter(r => r.isValid).map(r => r.text);
+}
+let fileUrl = null;
+$('rx-file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  stopCamera(); dec = null;
+  $('progress').value = 0; $('rx-status').textContent = '';
+  $('rx-pct').textContent = 'Reading…';
+  const isGif = f.type === 'image/gif' || /\.gif$/i.test(f.name);
+  if (isGif) {
+    let frames = 0;
+    try {
+      for (const img of gifFrames(new Uint8Array(await f.arrayBuffer()))) {
+        frames++;
+        for (const t of await readImage(img)) await handleCode(t);
+        if (!dec && $('rx-pct').textContent === 'Done') return;
+        if (frames % 5 === 0) await new Promise(r => setTimeout(r));
+      }
+    } catch (err) { $('rx-pct').textContent = 'Ready'; $('rx-status').textContent = err.message; return; }
+    if ($('rx-pct').textContent !== 'Done') {
+      $('rx-pct').textContent = 'Not enough';
+      $('rx-status').textContent = dec ? `That GIF only held ${dec.rank} of the ${dec.K} pieces needed. Ask for a new one.` : "Couldn't find a Scout Sync code in that GIF.";
+      dec = null;
+    }
+    return;
+  }
+  // A video plays (looping) in the camera box and is scanned like the camera.
+  const video = $('video');
+  if (fileUrl) URL.revokeObjectURL(fileUrl);
+  fileUrl = URL.createObjectURL(f);
+  video.srcObject = null; video.src = fileUrl; video.loop = true; video.muted = true;
+  try { await video.play(); } catch (err) { $('rx-status').textContent = "Couldn't play that video: " + err.message; return; }
+  $('cam-btn').textContent = 'Stop';
+  $('rx-detail').textContent = 'Reading the video…';
+  const started = performance.now();
+  scanning = true;
+  (async () => {
+    while (scanning) {
+      if (video.readyState >= 2) for (const t of await readCodes(video)) await handleCode(t);
+      if (performance.now() - started > Math.max(20, (video.duration || 10) * 3) * 1000 && scanning) {
+        stopCamera();
+        $('rx-pct').textContent = 'Not enough';
+        $('rx-status').textContent = dec ? `Only got ${dec.rank} of the ${dec.K} pieces from that video. Try playing it on another screen for the camera, or ask for a GIF.` : "Couldn't find a Scout Sync code in that video.";
+        dec = null;
+      }
+      await new Promise(r => requestAnimationFrame(r));
+    }
+  })();
+};
 $('camera').onchange = () => stream && startCamera();
 $('reader').onchange = () => stream && startCamera();
 if (!detector) $('reader').disabled = true;
