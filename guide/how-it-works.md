@@ -101,7 +101,9 @@ An animated-QR transfer or GIF/video file also carries:
 - the **picklist**,
 - **team colours** for charts,
 - the **cloud address and team password**, if the sender has them,
-- the sender's **form config** and **event name**. These are offered, not forced: the receiving device gets a button to accept them.
+- the sender's **form config** and **event name**. A brand-new device (no entries yet) takes these automatically. A device that already has entries gets a button to accept them instead, so a mid-event transfer can't switch a scout's form by surprise.
+
+**Setup only** on the Send tab sends just these settings, with no entries. It's a tiny code (one or two frames) for getting a new device ready. When the sending device has no entries yet, that's all it can send anyway.
 
 Your TBA API key is **not** sent. It stays on the device you typed it into.
 

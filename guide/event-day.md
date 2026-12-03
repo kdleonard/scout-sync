@@ -7,7 +7,7 @@ Do this while you still have good Wi-Fi.
 1. **Open the app on every device** while online, so each one has the latest version saved.
 2. **Set the event name on the hub**: **Setup → This device → Current event**, like `2027 Week 1 Kettering`. New entries are filed under this name, which keeps events separate in the Data tab and the cloud.
 3. **Set the TBA event key on the hub** (**Setup → Match schedule**), like `2027miket`, and click **Download schedule and event data now**. The schedule usually appears on TBA the evening before qualifications. If it isn't out yet, do this in the morning or paste the schedule in yourself.
-4. **Do one QR transfer from the hub to each scout device** (hub: **Send → Start sending**; scout device: **Receive → Start camera**). When it finishes, tap **Use "2027 Week 1 Kettering" here too** so the scout device files entries under the same event. This also copies the schedule, form and team password.
+4. **Do one QR transfer from the hub to each scout device.** On the hub's **Send** tab, choose **Setup only** and press **Start sending**. On the scout device, go to **Receive → Start camera**. It takes about a second and copies the event name, form, schedule and team password. A device with no entries switches to the new event by itself. A device that still has last event's entries asks first: tap **Use "2027 Week 1 Kettering" here too**.
 5. **Charge everything.**
 
 ## During qualifications

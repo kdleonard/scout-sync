@@ -364,23 +364,39 @@ function openResolver(fam) {
 /* ================= send ================= */
 let enc = null, seq = 0, timer = null, sendBatch = null;
 
+// "Setup only" (or a device with no entries yet) sends just the settings a new
+// device needs: form, event name, schedule, team password, picklist, team colours.
 function selectedRange() {
-  const max = seqMax();
-  const since = document.querySelector('input[name=range]:checked').value === 'since' ? Math.max(1, +$('since').value || 1) : 1;
+  const max = seqMax(), mode = document.querySelector('input[name=range]:checked').value;
+  if (mode === 'setup' || !max) return { from: 0, to: 0, setup: true };
+  const since = mode === 'since' ? Math.max(1, +$('since').value || 1) : 1;
   return { from: since, to: max };
 }
+function setupSummary() {
+  const bits = [`the form (${S.cols.length} columns)`];
+  if (S.event) bits.push(`the event name “${S.event}”`);
+  if (S.schedule) bits.push('the match schedule');
+  if (S.cloud?.key) bits.push('the cloud password');
+  if (S.picklists[pickKey()]) bits.push('the picklist');
+  return bits.join(', ').replace(/, ([^,]*)$/, ' and $1');
+}
 function renderSendInfo() {
-  const { from, to } = selectedRange();
-  const n = S.records.filter(r => r.seq >= from).length;
-  $('send-count').textContent = `${n.toLocaleString()} record${n === 1 ? '' : 's'}`;
-  $('send-desc').textContent = to ? `#${from.toLocaleString()} to #${to.toLocaleString()} of ${devName(S.device.id)}'s log` : 'Nothing to send yet.';
+  const { from, to, setup } = selectedRange();
+  if (setup) {
+    $('send-count').textContent = 'Setup only';
+    $('send-desc').textContent = `${seqMax() ? 'No entries. ' : 'No entries yet, so this is setup only. '}Sends ${setupSummary()}. A new device that scans it is ready to scout.`;
+  } else {
+    const n = S.records.filter(r => r.seq >= from).length;
+    $('send-count').textContent = `${n.toLocaleString()} record${n === 1 ? '' : 's'}`;
+    $('send-desc').textContent = `#${from.toLocaleString()} to #${to.toLocaleString()} of ${devName(S.device.id)}'s log, plus the form, schedule and settings`;
+  }
   if (!timer) $('since').max = Math.max(1, to);
 }
 
 async function buildSend() {
-  const { from, to } = selectedRange();
-  const records = S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
-  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { config: S.config, schedule: S.schedule, event: S.event, tba: forTransfer(S.tba), picklists: S.picklists, teamColors: S.teamColors, cloud: S.cloud?.key ? { url: S.cloud.url || (S.cloudHere ? location.origin + '/api/sync' : ''), key: S.cloud.key } : undefined } });
+  const { from, to, setup } = selectedRange();
+  const records = setup ? [] : S.records.filter(r => r.seq >= from).sort((a, b) => a.seq - b.seq);
+  const bytes = await packBatch({ src: S.device.id, name: S.device.name, from, to, total: to, records, extras: { setup: setup || undefined, config: S.config, schedule: S.schedule, event: S.event, tba: setup ? undefined : forTransfer(S.tba), picklists: S.picklists, teamColors: S.teamColors, cloud: S.cloud?.key ? { url: S.cloud.url || (S.cloudHere ? location.origin + '/api/sync' : ''), key: S.cloud.key } : undefined } });
   enc = new Encoder(bytes, +$('frame-size').value);
   seq = 0;
   sendBatch = { from, to, n: records.length, size: bytes.length };
@@ -418,7 +434,6 @@ window.addEventListener('resize', () => enc && drawFrame());
 let saving = false;
 async function saveAnim(kind) {
   if (saving) return;
-  if (!seqMax()) { toast('Nothing to send yet.'); return; }
   saving = true;
   const btns = [$('save-gif'), $('save-video')]; btns.forEach(b => (b.disabled = true));
   $('save-out').hidden = true; $('save-out').innerHTML = '';
@@ -501,14 +516,20 @@ async function finishTransfer(bytes, secs) {
   dec = null;
   let batch;
   try { batch = await unpackBatch(bytes); } catch (e) { $('rx-status').textContent = e.message; beep('bad'); return; }
+  const fresh = !S.records.length; // a brand-new device takes the sender's form and event without asking
   const added = await store(batch.records, 'transfer');
   S.names[batch.src] = batch.name;
   await db.setMeta('names', S.names);
-  noteRange(batch.src, batch.from, batch.to);
-  await db.setMeta('sources', S.sources);
-  const offers = await adoptExtras(batch);
+  if (batch.to) { noteRange(batch.src, batch.from, batch.to); await db.setMeta('sources', S.sources); }
+  const offers = await adoptExtras(batch, fresh || !!batch.extras?.setup);
   $('rx-pct').textContent = 'Done';
   const n = batch.records.length, plural = (x, w) => `${x.toLocaleString()} ${w}${x === 1 ? '' : 's'}`;
+  if (!n) {
+    $('rx-status').innerHTML = `<b>Got ${esc(batch.name)}'s setup in ${secs.toFixed(1)} s.</b>`;
+    $('rx-status').insertAdjacentHTML('beforeend', offers);
+    beep('good'); if (navigator.vibrate) navigator.vibrate(200);
+    refresh(); return;
+  }
   $('rx-status').innerHTML = `<b>Received ${plural(n, 'record')} from ${esc(batch.name)} in ${secs.toFixed(1)} s.</b> ${added.length.toLocaleString()} new here, ${(n - added.length).toLocaleString()} already held.`;
   $('rx-status').insertAdjacentHTML('beforeend', offers);
   beep('good'); if (navigator.vibrate) navigator.vibrate(200);
@@ -517,7 +538,7 @@ async function finishTransfer(bytes, secs) {
 
 // A transfer also carries the sender's form config, match schedule and event name.
 // The schedule is adopted if it's newer; config and event are offered, not forced.
-async function adoptExtras(batch) {
+async function adoptExtras(batch, autoAdopt = false) {
   const x = batch.extras || {};
   let html = '';
   if (x.schedule && (!S.schedule || (x.schedule.fetched || 0) > (S.schedule.fetched || 0))) {
@@ -544,6 +565,11 @@ async function adoptExtras(batch) {
     if (n) { await db.setMeta('picklists', S.picklists); html += `<br><span class="note">Got ${esc(batch.name)}'s newer picklist.</span>`; }
   }
   pendingOffer = {};
+  if (autoAdopt) {
+    if (x.config && JSON.stringify(x.config) !== JSON.stringify(S.config)) { setConfig(x.config); await loadScout(); html += `<br><span class="note">Now using ${esc(batch.name)}'s form (${esc(x.config.page_title || x.config.title || 'config')}).</span>`; }
+    if (x.event && x.event !== S.event) { S.event = x.event; await db.setMeta('event', S.event); S.eventFilter = null; html += `<br><span class="note">New entries will be filed under “${esc(x.event)}”.</span>`; }
+    return html;
+  }
   if (x.config && JSON.stringify(columnsFromConfig(x.config).map(c => c.code)) !== JSON.stringify(S.cols.map(c => c.code))) {
     pendingOffer.config = x.config;
     html += `<br><span class="row" style="margin-top:8px"><span>${esc(batch.name)} uses a different form (${esc(x.config.page_title || x.config.title || 'config')}).</span><button class="ghost" data-adopt="config">Use their form</button></span>`;
@@ -976,7 +1002,7 @@ function show(tab) {
   if (tab === 'scout') loadScout();
   if (tab !== 'receive') stopCamera();
   if (tab !== 'send') stopSend();
-  if (tab === 'send') buildSend();
+  if (tab === 'send') { renderSendInfo(); buildSend(); }
   if (tab === 'setup') renderSetup();
   if (location.hash.slice(1) !== tab) history.replaceState(null, '', '#' + tab);
 }
