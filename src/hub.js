@@ -994,7 +994,8 @@ async function renderSetup() {
 
 /* ================= install ================= */
 function renderInstall() {
-  const installed = isInstalled(), { os } = platform();
+  const installed = isInstalled(), { os: realOs, browser } = platform();
+  const os = realOs === 'fire' && (browser === 'chrome' || canPrompt()) ? 'android' : realOs; // Chrome on a Fire tablet may be able to install
   $('install-state').textContent = installed ? 'Installed: running as an app.' : os === 'fire' ? "Fire tablets can't install web apps, but it works in Silk, offline too." : canPrompt() ? 'Not installed yet.' : 'Not installed yet. Install it so it works offline and keeps its data.';
   $('install-btn').hidden = installed;
   $('install-btn').textContent = os === 'fire' ? 'How to keep it handy' : 'Install app';

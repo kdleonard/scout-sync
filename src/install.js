@@ -26,7 +26,7 @@ export function platform() {
     const browser = /CriOS/.test(ua) ? 'chrome' : /FxiOS/.test(ua) ? 'firefox' : /EdgiOS/.test(ua) ? 'edge' : /GSA|FBAN|FBAV|Instagram|Line\//.test(ua) ? 'inapp' : 'safari';
     return { os: iPad ? 'ipad' : 'iphone', browser };
   }
-  if (/Silk\//.test(ua) || /; KF[A-Z]{2,}/.test(ua)) return { os: 'fire', browser: 'silk' }; // Amazon Fire tablets
+  if (/Silk\//.test(ua) || /; KF[A-Z]{2,}/.test(ua)) return { os: 'fire', browser: /Silk\//.test(ua) ? 'silk' : 'chrome' }; // Amazon Fire tablets
   if (/Android/.test(ua)) return { os: 'android', browser: /SamsungBrowser/.test(ua) ? 'samsung' : /Firefox/.test(ua) ? 'firefox' : 'chrome' };
   return { os: 'desktop', browser: /Firefox/.test(ua) ? 'firefox' : /Edg\//.test(ua) ? 'edge' : /Chrome/.test(ua) ? 'chrome' : /Safari/.test(ua) ? 'safari' : 'other' };
 }
@@ -71,6 +71,14 @@ export function instructions() {
       ],
     };
   }
+  if (os === 'fire' && browser === 'chrome') return {
+    title: 'Add it to the home screen',
+    steps: [
+      'Tap the <b>⋮</b> menu at the top right.',
+      'Tap <b>Add to Home screen</b> (or <b>Install app</b>), then <b>Add</b>.',
+      "If that option isn't there, Fire OS is blocking it. Bookmark the page instead (☆ in the ⋮ menu) and open it from the bookmark. It works offline either way.",
+    ],
+  };
   if (os === 'fire') return {
     title: 'Fire tablets can\'t install web apps',
     steps: [
