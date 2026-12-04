@@ -97,6 +97,11 @@ with sync_playwright() as p:
     sc.fill('#sc-scouter', 'KL2'); sc.wait_for_timeout(500)
     sc.reload(); sc.wait_for_timeout(900)
     report['after_reload_tab_scouter'] = sc.input_value('#sc-scouter')
+    # Reset: scouter + station stay, match goes up by 1, team from schedule, the rest cleared
+    sc.click('[data-step="autoFuelScored"][data-d="5"]'); m0 = sc.input_value('[data-in="matchNumber"]')
+    sc.once('dialog', lambda d: d.accept()); sc.click('#sc-reset'); sc.wait_for_timeout(400)
+    report['reset'] = {'label': sc.inner_text('#sc-reset'), 'scouter': sc.input_value('#sc-scouter'), 'station': sc.input_value('[data-in="driverStation"]'),
+                       'match_before': m0, 'match': sc.input_value('[data-in="matchNumber"]'), 'team': sc.input_value('[data-in="robot"]'), 'auto_fuel': sc.input_value('[data-in="autoFuelScored"]')}
     sc.set_viewport_size({'width': 390, 'height': 844}); sc.wait_for_timeout(300)
     sc.screenshot(path=f'{W}/s4_phone.png')
     ctx.close()

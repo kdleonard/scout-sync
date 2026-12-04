@@ -33,11 +33,17 @@ function defaultFor(f) {
     default: return f.defaultValue ?? '';
   }
 }
+// keepFrom = the finished match's values: set up the next match. Scouter initials and
+// driver station stay, the match number goes up by 1, and the team comes from the
+// schedule (or is left blank). Other fields follow the config's formResetBehavior.
 function resetValues(keepFrom) {
   const next = {};
+  const keepCodes = new Set([keyCode('scouter'), keyCode('station')]), matchCode = keyCode('match'), teamCode = keyCode('team');
   for (const f of fields) {
     const old = keepFrom?.[f.code];
-    if (keepFrom && f.formResetBehavior === 'preserve') next[f.code] = old;
+    if (keepFrom && f.code === matchCode) next[f.code] = Number.isFinite(Number(old)) && String(old) !== '' ? Number(old) + 1 : defaultFor(f);
+    else if (keepFrom && f.code === teamCode) next[f.code] = defaultFor(f);
+    else if (keepFrom && (keepCodes.has(f.code) || f.formResetBehavior === 'preserve')) next[f.code] = old;
     else if (keepFrom && f.formResetBehavior === 'increment' && Number.isFinite(Number(old))) next[f.code] = Number(old) + 1;
     else next[f.code] = defaultFor(f);
   }
@@ -68,7 +74,10 @@ const missing = () => fields.filter(f => f.required && f.type !== 'action-tracke
 export function initScout(ctx) {
   X = ctx;
   $('sc-commit').onclick = commit;
-  $('sc-reset').onclick = () => { if (confirm('Clear this form?')) { resetValues(null); committed = null; render(); saveDraft(); } };
+  $('sc-reset').onclick = () => {
+    if (!confirm('Reset the form for the next match? Scouter initials and driver station stay, and the match number goes up by 1.')) return;
+    resetValues({ ...V }); committed = null; render(); saveDraft(); scrollTo({ top: 0 });
+  };
   $('sc-next').onclick = nextMatch;
   $('sc-edit').onclick = () => { $('sc-qr-dialog').close(); };
   $('sc-mine').onclick = e => { const b = e.target.closest('[data-show]'); if (b) showSaved(b.dataset.show); };
