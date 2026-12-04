@@ -1,6 +1,6 @@
 # Scout Sync
 
-Offline-first FRC scouting data hub. It collects QRScout entries, keeps every correction, and moves a whole event's data between devices with an animated QR code. No Wi-Fi or hotspot is needed, so it stays clear of the event wireless rules (E301).
+Offline-first FRC scouting data hub. It collects QRScout entries, stores the data locally, and moves a whole event's data between devices with an animated QR code. No Wi-Fi or hotspot is required, but a CloudFlare database can manage syncing between devices that _are_ connected.
 
 **Try it:** https://kdleonard.github.io/scout-sync/ (no cloud). After the first load it works with no signal. On iPads, use Share → Add to Home Screen.
 
