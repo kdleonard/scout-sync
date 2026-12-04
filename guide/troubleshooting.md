@@ -47,7 +47,7 @@ Browsers can clear saved website data when storage gets low or a site isn't used
 ## Cloud problems
 
 **"Couldn't sync: Wrong team password."**
-Check the spelling and capital letters in **Setup → Cloud → Team password**. If someone changed the password, every device needs the new one. Type it in, or do a QR transfer from a device that has it.
+Check the spelling in **Setup → Cloud → Team password**. Capital letters don't matter, and neither do spaces at the ends. If someone changed the password, every device needs the new one. Type it in, or do a QR transfer from a device that has it.
 
 **"Couldn't sync: that address didn't answer like a Scout Sync cloud."**
 - Are you online? Try opening any website.

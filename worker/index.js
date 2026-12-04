@@ -64,9 +64,13 @@ function cors(extra = {}) { return { 'access-control-allow-origin': '*', ...extr
 function json(o, status = 200) { return new Response(JSON.stringify(o), { status, headers: cors({ 'content-type': 'application/json', 'cache-control': 'no-store' }) }); }
 async function setting(env, k, fallback = null) { const r = await env.DB.prepare('SELECT v FROM settings WHERE k = ?').bind(k).first(); return r ? r.v : fallback; }
 async function setSetting(env, k, v) { await env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, v).run(); }
+// Passwords aren't case-sensitive (tablets love to capitalise the first letter),
+// and spaces at either end are ignored.
 async function keyOk(env, given) {
-  const key = await setting(env, 'team_key');
-  if (!key || typeof given !== 'string' || given.length !== key.length) return false;
+  let key = await setting(env, 'team_key');
+  if (!key || typeof given !== 'string') return false;
+  key = key.trim().toLowerCase(); given = given.trim().toLowerCase();
+  if (given.length !== key.length) return false;
   let diff = 0;
   for (let i = 0; i < key.length; i++) diff |= key.charCodeAt(i) ^ given.charCodeAt(i);
   return diff === 0;

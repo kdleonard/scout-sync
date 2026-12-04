@@ -550,10 +550,20 @@ async function adoptExtras(batch, autoAdopt = false) {
     const merged = mergeReceived(S.tba, x.tba);
     if (merged !== S.tba) { S.tba = merged; await db.setMeta('tba-data', S.tba); html += `<br><span class="note">Got ${esc(batch.name)}'s TBA data (${esc(x.tba.event)}).</span>`; }
   }
-  if (x.cloud?.key && !S.cloud?.key) {
-    S.cloud = { key: x.cloud.key, url: S.cloudHere && x.cloud.url === location.origin + '/api/sync' ? '' : x.cloud.url }; await db.setMeta('cloud', S.cloud);
-    html += `<br><span class="note">Got ${esc(batch.name)}'s cloud settings. This device will sync with the team sheet whenever it's online.</span>`;
-    setTimeout(() => cloudRun(), 1000);
+  if (x.cloud?.key) {
+    // Fill in whatever this device is missing; never silently replace a password it already has.
+    const theirUrl = S.cloudHere && x.cloud.url === location.origin + '/api/sync' ? '' : (x.cloud.url || '');
+    const mine = S.cloud || { url: '', key: '' };
+    const needUrl = !mine.url && !S.cloudHere && theirUrl, needKey = !mine.key;
+    if (needUrl || needKey) {
+      S.cloud = { url: needUrl ? theirUrl : mine.url, key: needKey ? x.cloud.key : mine.key }; await db.setMeta('cloud', S.cloud);
+      if (needUrl) { await db.setMeta('cloud-pushed', 0); await db.setMeta('cloud-pulled', 0); }
+      html += `<br><span class="note">Got ${esc(batch.name)}'s cloud ${needUrl && needKey ? 'address and password' : needUrl ? 'address' : 'password'}. This device will sync with the team cloud whenever it's online.</span>`;
+      setTimeout(() => cloudRun(), 1000);
+    } else if (mine.key.trim().toLowerCase() !== x.cloud.key.trim().toLowerCase() || (theirUrl && mine.url && mine.url !== theirUrl)) {
+      pendingCloud = { url: theirUrl || mine.url, key: x.cloud.key };
+      html += `<br><span class="row" style="margin-top:8px"><span>${esc(batch.name)} uses different cloud settings than this device.</span><button class="ghost" data-adopt="cloud">Use theirs</button></span>`;
+    }
   }
   if (x.teamColors) {
     const before = Object.keys(S.teamColors).length;
@@ -581,9 +591,10 @@ async function adoptExtras(batch, autoAdopt = false) {
   }
   return html;
 }
-let pendingOffer = {};
+let pendingOffer = {}, pendingCloud = null;
 $('rx-status').addEventListener('click', async e => {
   const b = e.target.closest('[data-adopt]'); if (!b) return;
+  if (b.dataset.adopt === 'cloud' && pendingCloud) { const urlChanged = pendingCloud.url !== (S.cloud?.url || ''); S.cloud = pendingCloud; pendingCloud = null; await db.setMeta('cloud', S.cloud); if (urlChanged) { await db.setMeta('cloud-pushed', 0); await db.setMeta('cloud-pulled', 0); } toast('Now using their cloud settings.'); cloudRun(); b.disabled = true; return; }
   if (b.dataset.adopt === 'config' && pendingOffer.config) { setConfig(pendingOffer.config); await loadScout(); toast('Now using their form.'); }
   if (b.dataset.adopt === 'event' && pendingOffer.event) { S.event = pendingOffer.event; await db.setMeta('event', S.event); S.eventFilter = null; toast(`New entries will be filed under “${S.event}”.`); }
   b.disabled = true; b.textContent = 'Done';
