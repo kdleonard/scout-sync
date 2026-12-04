@@ -78,6 +78,17 @@ video{width:100%;border-radius:14px;background:#000;aspect-ratio:4/3;object-fit:
 progress{width:100%;height:14px;accent-color:#ff8a8a}
 dialog{border:1px solid var(--line);border-radius:16px;padding:0;max-width:min(760px,96vw);width:100%;background:#120406;color:var(--ink);box-shadow:0 20px 60px #0005}
 dialog::backdrop{background:#0007}
+#install-banner{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);font-size:15px}
+#install-banner span{flex:1 1 240px}
+.install-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between}
+#install-steps{margin:0;padding-left:1.4em;display:grid;gap:12px;font-size:17px;line-height:1.4}
+#install-arrow{position:fixed;z-index:1000;font-size:54px;color:var(--accent);left:50%;transform:translateX(-50%);bottom:6px;animation:nudge 1s ease-in-out infinite alternate;pointer-events:none;text-shadow:0 0 12px #000}
+#install-arrow.up{bottom:auto;top:4px;left:auto;right:72px;transform:none}
+@keyframes nudge{from{translate:0 0}to{translate:0 10px}}
+#install-arrow.up{animation-name:nudgeup}
+@keyframes nudgeup{from{translate:0 0}to{translate:0 -10px}}
+@media (prefers-reduced-motion:reduce){#install-arrow{animation:none}}
+
 .dlg-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#120406;z-index:1}
 .dlg-body{padding:16px 20px;display:grid;gap:18px;max-height:70vh;overflow:auto}
 .dlg-foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line)}
@@ -289,6 +300,11 @@ tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
     <button role="tab" id="tab-setup" aria-selected="false">Setup</button>
   </nav>
 </header>
+<div id="install-banner" hidden>
+  <span>Install Scout Sync so it opens from your home screen, works offline and keeps its data.</span>
+  <button class="act mint" data-install>Install</button>
+  <button class="ghost" id="install-banner-x" aria-label="Not now">Not now</button>
+</div>
 <main>
   <section id="panel-scout" hidden>
     <div class="sc-top">
@@ -411,6 +427,7 @@ tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
     <div style="display:grid;gap:20px">
       <div class="card">
         <h2>This device</h2>
+        <div class="install-row"><span id="install-state"></span><button class="act mint" data-install id="install-btn">Install app</button></div>
         <label class="check"><input type="checkbox" id="use-team-colors" checked> Show teams in their own colours in charts (from frc-colors.com)</label>
         <label>Device name (shown to other devices)<input type="text" id="dev-name" maxlength="40"></label>
         <label>Current event (new entries are filed under it)<input type="text" id="event-name" maxlength="40" placeholder="e.g. 2027 Week 1"></label>
@@ -508,6 +525,11 @@ tr.offsched td:nth-child(2){background:var(--amber);color:var(--amber-ink)}
   <div class="dlg-head"><h2 id="sc-qr-title">Entry</h2></div>
   <div class="dlg-body"><canvas id="sc-qr" width="300" height="300" aria-label="QR code for this entry"></canvas><p class="note" id="sc-qr-text" style="overflow-wrap:anywhere"></p><p class="note">Saved on this device. Have the hub scan it, or sync later.</p></div>
   <div class="dlg-foot"><button type="button" class="ghost" id="sc-edit">Back to the form</button><button type="button" class="act mint" id="sc-next">Next match</button></div>
+</dialog>
+<dialog id="install-dialog">
+  <div class="dlg-head"><h2 id="install-title">Install the app</h2><button class="ghost" onclick="this.closest('dialog').close()">Done</button></div>
+  <div class="dlg-body"><ol id="install-steps"></ol><p class="note">Installing keeps the app and its saved entries on this device, and it opens even with no internet.</p></div>
+  <div id="install-arrow" hidden aria-hidden="true">⬇</div>
 </dialog>
 <dialog id="cfg-dialog" class="wide-dialog">
   <div class="dlg-head"><h2>Edit config</h2><button class="ghost" onclick="this.closest('dialog').close()">Close</button></div>

@@ -13,6 +13,7 @@ import { initViews, setData as setViewData, go as goSub, currentSub, openCustomi
 import { fetchEventData, forTransfer, mergeReceived } from './tba.js';
 import { initConfigEditor, openConfigEditor, copyColumnNames } from './config-editor.js';
 import { cloudSync, cloudCall, cloudHere } from './cloud.js';
+import { isInstalled, platform, canPrompt, promptInstall, instructions, onInstallChange, askPersist } from './install.js';
 import { qrMatrices, fileFrameCount, makeGif, makeVideo, videoType, gifFrames } from './qrfile.js';
 
 const $ = id => document.getElementById(id);
@@ -986,10 +987,37 @@ async function renderSetup() {
   try {
     const persisted = await navigator.storage?.persisted?.();
     const est = await navigator.storage?.estimate?.();
-    state = `${persisted ? 'Kept permanently' : 'May be cleared by the browser if space runs low or the site goes unused. Add it to the home screen.'}${est ? ` · using ${kb(est.usage || 0)}` : ''}`;
+    state = `${persisted ? 'Kept permanently' : 'May be cleared by the browser if space runs low or the site goes unused. Install the app (above) to keep it.'}${est ? ` · using ${kb(est.usage || 0)}` : ''}`;
   } catch { /* not supported */ }
   $('storage-state').textContent = state;
 }
+
+/* ================= install ================= */
+function renderInstall() {
+  const installed = isInstalled(), { os } = platform();
+  $('install-state').textContent = installed ? 'Installed: running as an app.' : canPrompt() ? 'Not installed yet.' : 'Not installed yet. Install it so it works offline and keeps its data.';
+  $('install-btn').hidden = installed;
+  let dismissed = false; try { dismissed = localStorage.getItem('scout-sync-install-x') === '1'; } catch { /* ignore */ }
+  $('install-banner').hidden = installed || dismissed || !(os !== 'desktop' || canPrompt());
+}
+async function startInstall() {
+  const outcome = await promptInstall();
+  if (outcome) { if (outcome === 'accepted') toast('Installing. Open Scout Sync from its new icon.'); renderInstall(); return; }
+  const how = instructions();
+  $('install-title').textContent = how.title;
+  $('install-steps').innerHTML = how.steps.map(t => `<li>${t}</li>`).join('');
+  const arrow = $('install-arrow');
+  arrow.className = how.arrow === 'up' ? 'up' : ''; arrow.textContent = how.arrow === 'up' ? '⬆' : '⬇';
+  arrow.hidden = !how.arrow;
+  $('install-dialog').showModal();
+}
+$('install-dialog').addEventListener('close', () => ($('install-arrow').hidden = true));
+document.addEventListener('click', e => { if (e.target.closest('[data-install]')) startInstall(); });
+$('install-banner-x').onclick = () => { try { localStorage.setItem('scout-sync-install-x', '1'); } catch { /* ignore */ } renderInstall(); };
+onInstallChange(renderInstall);
+matchMedia('(display-mode: standalone)').addEventListener?.('change', renderInstall);
+if (isInstalled()) askPersist();
+renderInstall();
 
 /* ================= tabs and start ================= */
 const TABS = ['scout', 'data', 'send', 'receive', 'setup'];

@@ -1,6 +1,8 @@
 {
+  "id": "./",
   "name": "Scout Sync",
   "short_name": "Scout Sync",
+  "description": "Offline-first FRC scouting",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

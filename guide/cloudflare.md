@@ -118,7 +118,7 @@ On every scouting device, laptop and phone:
 
 1. Open your `.workers.dev` address in the browser (Safari on iPhone/iPad, Chrome on Android/Windows).
 2. Go to **Setup → Cloud** and type the team password. Or skip typing: do one QR transfer from a device that already has it (see [Using it at an event](event-day.md)), and the password comes along.
-3. **Add it to the home screen:**
+3. **Install it.** Tap **Install** on the banner at the top of the app, or **Setup → This device → Install app**. On Android and computers that opens the install dialog. On iPhone and iPad it shows where to tap. If you'd rather do it by hand:
    - **iPhone / iPad (Safari):** tap the Share button, then **Add to Home Screen**.
    - **Android (Chrome):** tap the ⋮ menu, then **Add to Home screen** or **Install app**.
    - **Windows (Chrome or Edge):** click the install icon in the address bar, or ⋮ → **Install Scout Sync**.

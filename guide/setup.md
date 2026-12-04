@@ -62,7 +62,7 @@ To remove it afterwards, the safest way is **Erase this device → Erase all rec
 On each scout iPad or phone:
 
 1. Open your team's address while on Wi-Fi.
-2. **Add it to the home screen** (Safari: Share → Add to Home Screen; Chrome: ⋮ → Add to Home screen / Install app). This keeps the app and its data saved on the device.
+2. **Install it**: tap **Install** on the banner at the top, or **Setup → This device → Install app**. On Android, Windows and ChromeOS this opens the install dialog straight away. On iPhone and iPad, Apple doesn't let websites do that, so the app shows exactly where to tap (Share → Add to Home Screen) with an arrow pointing at the Share button. Installing keeps the app and its data saved on the device.
 3. Give the device a name in **Setup → This device** (like `iPad 3`).
 4. Do one QR transfer from the hub. On the hub's **Send** tab, choose **Setup only** and press **Start sending**. On the iPad, go to **Receive → Start camera** and point it at the hub's screen. It's only a couple of frames, so it takes about a second. The iPad gets the form, the event name, the match schedule, the team password, the picklist and team colours, and it's ready to scout.
 
