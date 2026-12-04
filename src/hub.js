@@ -19,6 +19,7 @@ import { qrMatrices, fileFrameCount, makeGif, makeVideo, videoType, gifFrames } 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const kb = n => (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+const size = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`;
 const ALL = '__all__';
 
 /* ================= state ================= */
@@ -851,11 +852,27 @@ async function renderCloudEvents() {
   updateFormula();
   if (!cloudUrl() || !S.cloud?.key || !navigator.onLine) { box.innerHTML = ''; return; }
   try {
-    const { events } = await cloudCall(cloudUrl(), { action: 'events', key: S.cloud.key });
-    box.innerHTML = events.length ? `<h3 style="margin-top:8px">In the cloud</h3>${events.map(e => `<div class="cloud-ev"><div><b>${esc(e.ev || '(no event)')}</b><div class="note">${e.n.toLocaleString()} records · last ${esc(fmtTime(e.last))}</div></div>
+    const { events, dbBytes, limitBytes } = await cloudCall(cloudUrl(), { action: 'events', key: S.cloud.key });
+    const stored = events.reduce((a, e) => a + (e.bytes || 0), 0);
+    let usage = '';
+    if (dbBytes && limitBytes) {
+      const pct = dbBytes / limitBytes * 100;
+      usage = `<div class="cloud-usage"><div class="note">Database: <b>${size(dbBytes)}</b> of the free plan's ${size(limitBytes)} (${pct < 0.1 ? 'under 0.1' : pct.toFixed(pct < 10 ? 1 : 0)}%)</div>
+        <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct.toFixed(1)}" aria-label="Cloud database used"><span style="width:${Math.min(100, Math.max(pct, 0.5))}%"></span></div></div>`;
+    }
+    const evLine = e => {
+      const bits = [`${e.n.toLocaleString()} records`];
+      if (e.bytes != null) {
+        bits.push(`archive about ${size(e.bytes + e.n * 65)}`);
+        if (dbBytes && stored && events.length > 1) bits.push(`${Math.round(e.bytes / stored * 100)}% of the database`);
+      }
+      bits.push(`last ${esc(fmtTime(e.last))}`);
+      return bits.join(' · ');
+    };
+    box.innerHTML = events.length ? `<h3 style="margin-top:8px">In the cloud</h3>${usage}${events.map(e => `<div class="cloud-ev"><div><b>${esc(e.ev || '(no event)')}</b><div class="note">${evLine(e)}</div></div>
       <div class="row"><button class="ghost sm" data-archive="${esc(e.ev)}">Archive</button><button class="ghost sm" data-csv="${esc(e.ev)}">CSV</button><button class="ghost sm danger" data-clear="${esc(e.ev)}">Clear…</button></div></div>`).join('')}
       <div class="row" style="margin-top:6px"><button class="ghost sm" data-archive="">Archive everything</button></div>
-      <p class="note">Archive downloads a backup file that Setup → Import loads back into any copy of the site. Clear removes an event from the cloud only. Devices keep their copies.</p>` : '<p class="note">The cloud is empty.</p>';
+      <p class="note">Archive downloads a backup file that Setup → Import loads back into any copy of the site. Clear removes an event from the cloud only. Devices keep their copies.</p>` : `${usage}<p class="note">The cloud is empty.</p>`;
   } catch (e) { box.innerHTML = `<p class="note">Couldn't list the cloud's events: ${esc(e.message)}.</p>`; }
 }
 function updateFormula() {

@@ -120,8 +120,9 @@ async function pull(env, body) {
 }
 
 async function events(env) {
-  const { results } = await env.DB.prepare('SELECT ev, COUNT(*) AS n, MAX(received) AS last FROM records GROUP BY ev ORDER BY last DESC').all();
-  return { ok: true, events: results };
+  // bytes: the event's share of the stored data (used to size its archive and its part of the database).
+  const { results, meta } = await env.DB.prepare('SELECT ev, COUNT(*) AS n, MAX(received) AS last, SUM(LENGTH(id) + LENGTH(v) + LENGTH(rep) + LENGTH(dev) + LENGTH(ev)) AS bytes FROM records GROUP BY ev ORDER BY last DESC').all();
+  return { ok: true, events: results, dbBytes: meta?.size_after ?? null, limitBytes: 500 * 1000 * 1000 };
 }
 
 // After an event is archived: remove its records from the cloud. Devices keep theirs.
