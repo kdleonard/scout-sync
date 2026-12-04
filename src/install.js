@@ -26,6 +26,7 @@ export function platform() {
     const browser = /CriOS/.test(ua) ? 'chrome' : /FxiOS/.test(ua) ? 'firefox' : /EdgiOS/.test(ua) ? 'edge' : /GSA|FBAN|FBAV|Instagram|Line\//.test(ua) ? 'inapp' : 'safari';
     return { os: iPad ? 'ipad' : 'iphone', browser };
   }
+  if (/Silk\//.test(ua) || /; KF[A-Z]{2,}/.test(ua)) return { os: 'fire', browser: 'silk' }; // Amazon Fire tablets
   if (/Android/.test(ua)) return { os: 'android', browser: /SamsungBrowser/.test(ua) ? 'samsung' : /Firefox/.test(ua) ? 'firefox' : 'chrome' };
   return { os: 'desktop', browser: /Firefox/.test(ua) ? 'firefox' : /Edg\//.test(ua) ? 'edge' : /Chrome/.test(ua) ? 'chrome' : /Safari/.test(ua) ? 'safari' : 'other' };
 }
@@ -70,6 +71,15 @@ export function instructions() {
       ],
     };
   }
+  if (os === 'fire') return {
+    title: 'Fire tablets can\'t install web apps',
+    steps: [
+      "Amazon's Fire OS doesn't allow web apps to be installed, in Silk or any other browser. Scout Sync still works fully in a Silk tab, offline included.",
+      'Open it once while online so it saves itself, then <b>bookmark it</b>: tap the <b>☰</b> or <b>⋮</b> menu, then <b>Add Bookmark</b> (or the ☆ star).',
+      'From then on, open it from that bookmark, even with no internet.',
+      'Data in a browser tab is slightly more likely to be cleared than in an installed app, so sync or send to the hub regularly.',
+    ],
+  };
   if (os === 'android') {
     if (browser === 'firefox') return { title: 'Install the app', steps: [`Tap the ${DOTS} menu.`, 'Tap <b>Install</b> or <b>Add to Home screen</b>.'] };
     if (browser === 'samsung') return { title: 'Install the app', steps: ['Tap the <b>☰</b> menu at the bottom.', 'Tap <b>Add page to</b>, then <b>Home screen</b>.'] };

@@ -995,10 +995,11 @@ async function renderSetup() {
 /* ================= install ================= */
 function renderInstall() {
   const installed = isInstalled(), { os } = platform();
-  $('install-state').textContent = installed ? 'Installed: running as an app.' : canPrompt() ? 'Not installed yet.' : 'Not installed yet. Install it so it works offline and keeps its data.';
+  $('install-state').textContent = installed ? 'Installed: running as an app.' : os === 'fire' ? "Fire tablets can't install web apps, but it works in Silk, offline too." : canPrompt() ? 'Not installed yet.' : 'Not installed yet. Install it so it works offline and keeps its data.';
   $('install-btn').hidden = installed;
+  $('install-btn').textContent = os === 'fire' ? 'How to keep it handy' : 'Install app';
   let dismissed = false; try { dismissed = localStorage.getItem('scout-sync-install-x') === '1'; } catch { /* ignore */ }
-  $('install-banner').hidden = installed || dismissed || !(os !== 'desktop' || canPrompt());
+  $('install-banner').hidden = installed || dismissed || os === 'fire' || !(os !== 'desktop' || canPrompt());
 }
 async function startInstall() {
   const outcome = await promptInstall();
